@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>お支払いのご案内</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@400;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="common.css">
+<style>
+.price{font-size:40px;font-weight:800;line-height:1.1;margin:6px 0 0}
+.price small{font-size:16px;color:var(--muted);font-weight:700}
+.bank{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:15px}
+.bank dt{color:var(--muted)} .bank dd{margin:0;font-weight:700;word-break:break-all}
+</style>
+<script src="pay-settings.js"></script>
+</head>
+<body class="member">
+<main class="mobile" id="app"></main>
+<script>
+{
+const P = window.PAY || {}, app = document.getElementById("app");
+const esc = (s = "") => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const url = u => /^https:\/\//.test(u || "") ? u : "";
+const yen = n => Number(n).toLocaleString("ja-JP");
+const card = url(P.cardPaymentUrl), bank = P.bank && P.bank.bankName;
+document.title = (P.salonName ? P.salonName + " " : "") + "お支払いのご案内";
+app.innerHTML = `
+  <div><p class="muted" style="margin:0">${esc(P.salonName || "")}</p>
+    <h1 style="font-size:26px;margin:2px 0 0">お支払いのご案内</h1></div>
+  <div class="box">
+    <h3 style="margin:0">${esc(P.planName || "体重記録サポート")}</h3>
+    ${P.price ? `<p class="price">${yen(P.price)}<small> 円（税込）${P.cycle ? " / " + esc(P.cycle) : ""}</small></p>` : `<p class="muted">料金はサロンにお問い合わせください</p>`}
+    ${P.note ? `<p class="muted" style="margin:8px 0 0">${esc(P.note)}</p>` : ""}
+  </div>
+  ${card ? `<div class="box"><h3>クレジットカードでのお支払い</h3>
+    <p class="muted" style="margin:0 0 10px">安全な決済ページに移動します。お支払い完了後、サロンで確認して利用を再開します。</p>
+    <a class="btn" href="${esc(card)}" target="_blank" rel="noopener">カードで支払う</a></div>` : ""}
+  ${bank ? `<div class="box"><h3>銀行振込</h3><dl class="bank">
+    <dt>銀行</dt><dd>${esc(P.bank.bankName)} ${esc(P.bank.branch || "")}</dd>
+    <dt>口座</dt><dd>${esc(P.bank.type || "普通")} ${esc(P.bank.number || "")}</dd>
+    <dt>名義</dt><dd>${esc(P.bank.holder || "")}</dd></dl>
+    <p class="muted" style="margin:10px 0 0">振込手数料はご負担ください。振込名義の前に会員名がわかるようにお願いします。</p></div>` : ""}
+  ${!card && !bank ? `<div class="box"><p style="margin:0">お支払い方法はサロンにお問い合わせください。</p></div>` : ""}
+  <div class="box"><h3>お問い合わせ</h3>
+    <p style="margin:0">${P.contact ? esc(P.contact) : "サロンまでお問い合わせください。"}</p></div>
+  <p class="muted">お支払いの確認後、体重記録アプリを再びご利用いただけます。</p>`;
+}
+</script>
+</body>
+</html>
