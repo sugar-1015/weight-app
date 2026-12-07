@@ -5,7 +5,7 @@
  * サロンの方は、スプレッドシートのメニュー「体重記録アプリ → 初期設定」から設定してください。
  * 設定値はスクリプト プロパティに保存します（シートには書きません）。
  *   SALON_NAME       … サロン名
- *   ADMIN_PASSWORD   … 管理画面のパスワード（12文字以上）
+ *   ADMIN_PASSWORD   … 管理画面のパスワード（8文字以上）
  *   LINE_CHANNEL_ID  … LINEログインチャネルのチャネルID
  *   PAY_URL          … 利用停止中の会員に案内する支払いページURL
  *   SESSION_SECRET   … 自動で作ります（変更すると全員が再ログインになります）
@@ -42,12 +42,38 @@ function setupWizard() {
   setup();
   const steps = [
     ["1/4 サロン名", "会員画面と管理画面に表示するサロン名", "SALON_NAME", v => (v ? "" : "サロン名を入力してください")],
-    ["2/4 管理画面のパスワード", "12文字以上。英字と数字を混ぜてください", "ADMIN_PASSWORD", v => (v.length >= 12 && /[A-Za-z]/.test(v) && /\d/.test(v) ? "" : "12文字以上で、英字と数字を混ぜてください")],
+    ["2/4 管理画面のパスワード", "8文字以上。英字・数字・記号を混ぜると強くなります", "ADMIN_PASSWORD", v => {
+      if (v.length < 8) return "8文字以上で入力してください";
+      const st = passwordStrength(v);
+      const r = ui.alert("パスワードの強さ：" + st.label, st.detail + "\n\nこのパスワードで設定しますか？", ui.ButtonSet.YES_NO);
+      return r === ui.Button.YES ? "" : "別のパスワードを入力してください";
+    }],
     ["3/4 LINEのチャネルID", "LINE Developers の「チャネル基本設定」にある数字", "LINE_CHANNEL_ID", v => (/^\d{6,}$/.test(v) ? "" : "数字だけで入力してください")],
     ["4/4 支払いページのURL", "利用停止中の会員に案内するページ（https:// から）", "PAY_URL", v => (/^https:\/\//.test(v) ? "" : "https:// から始まるURLを入力してください")],
   ];
   for (const s of steps) if (!ask(s[0], s[1], s[2], s[3])) { ui.alert("設定を中断しました。もう一度メニューから実行できます。"); return; }
   ui.alert("設定が完了しました。\n次は「デプロイ → 新しいデプロイ」でウェブアプリとして公開してください（手順書を参照）。");
+}
+// パスワードの強さを判定（目安）
+function passwordStrength(v) {
+  const lower = v.toLowerCase(), tips = [];
+  const kinds = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter(r => r.test(v)).length;
+  let score = 0;
+  if (v.length >= 8) score++;
+  if (v.length >= 12) score++;
+  if (v.length >= 16) score++;
+  score += Math.max(0, kinds - 1);
+  const common = ["password", "passw0rd", "qwerty", "admin", "salon", "abc123", "123456", "111111", "letmein", "iloveyou"];
+  if (common.some(w => lower.indexOf(w) >= 0)) { score -= 2; tips.push("よく使われる言葉（password、123456 など）が入っています"); }
+  if (/(.)\1{2,}/.test(v)) { score--; tips.push("同じ文字が3回以上続いています"); }
+  if (/(0123|1234|2345|3456|4567|5678|6789|abcd|bcde|cdef)/i.test(v)) { score--; tips.push("1234 や abcd のような並びがあります"); }
+  if (/^\d+$/.test(v)) { score--; tips.push("数字だけです"); }
+  if (v.length < 12) tips.push("12文字以上にするとさらに安全です");
+  if (kinds < 3) tips.push("英大文字・小文字・数字・記号のうち3種類以上を混ぜると安全です");
+  const label = score >= 5 ? "強い ◎" : score >= 3 ? "ふつう ○" : "弱い △";
+  const detail = (score >= 5 ? "十分に安全なパスワードです。" : score >= 3 ? "使えますが、もう少し強くできます。" : "推測されやすいパスワードです。別のものをおすすめします。")
+    + (tips.length ? "\n・" + tips.join("\n・") : "");
+  return { score, label, detail };
 }
 function showSettings() {
   const p = PropertiesService.getScriptProperties();
