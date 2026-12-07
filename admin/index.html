@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>体重記録 管理画面</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@400;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../common.css">
+</head>
+<body>
+<div class="band">
+  <div class="ghd" style="margin-bottom:20px"><h1 style="margin:0" id="title">体重記録 管理画面</h1><button class="btn sub small hide" id="logout">ログアウト</button></div>
+
+  <form class="login-card hide" id="loginView">
+    <h2 style="margin:0 0 8px">管理者ログイン</h2>
+    <label for="pw">パスワード</label><input id="pw" type="password" autocomplete="current-password" required>
+    <p class="up" id="lerr" style="font-size:14px;min-height:1.4em;margin:6px 0"></p>
+    <button class="btn" type="submit">ログイン</button>
+  </form>
+
+  <section id="aList" class="hide">
+    <div class="kpis" id="kpis"></div>
+    <div class="tools">
+      <div class="seg" id="filter" style="min-width:250px"></div>
+      <input id="q" type="search" placeholder="名前で検索" aria-label="名前で検索">
+      <select id="sort" aria-label="並べ替え">
+        <option value="recent">最終入力が新しい順</option>
+        <option value="stale">入力が途絶えている順</option>
+        <option value="name">名前順</option>
+        <option value="start">開始日が新しい順</option>
+      </select>
+      <button class="btn sub small" id="csvAll" style="margin-left:auto">全員の記録をCSVで書き出す</button>
+    </div>
+    <div class="panel" id="tableWrap"></div>
+    <p class="muted" style="margin-top:10px">名前を押すと、その方のグラフと記録が見られます。</p>
+  </section>
+  <section id="aDetail" class="hide"></section>
+</div>
+<div class="toast" id="toast" role="status"></div>
+<script src="../salons.js"></script>
+<script src="../common.js"></script>
+<script src="admin.js"></script>
+</body>
+</html>

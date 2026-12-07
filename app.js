@@ -1,0 +1,168 @@
+// 会員画面（LIFF）
+{
+const app = $("app");
+const TOKEN_KEY = "wa_token_" + (window.APP_CONFIG?.KEY || "");
+let token = null, cfg = null;
+
+const fail = msg => { app.innerHTML = `<div class="loading"><p class="up">${esc(msg)}</p><button class="btn sub small" id="retry">もう一度読み込む</button></div>`; $("retry").onclick = () => location.reload(); };
+
+// LINEログイン → サーバーでIDトークンを検証 → アプリ用トークンを受け取る
+async function login(){
+  cfg = window.APP_CONFIG;
+  if (!cfg) throw new Error("サロンが指定されていません。サロンから届いたリンクを開いてください");
+  const devName = new URLSearchParams(location.search).get("dev");
+  if (cfg.DEV && devName) { // 手元の動作確認専用（本番の config.js には DEV を書かない）
+    token = (await api("session", { idToken: "dev:" + devName })).token;
+    return;
+  }
+  await liff.init({ liffId: cfg.LIFF_ID });
+  if (!liff.isLoggedIn()) { liff.login({ redirectUri: location.href }); return new Promise(() => {}); }
+  const saved = localStorage.getItem(TOKEN_KEY);
+  // 端末に保存したトークンが、今ログインしているLINEユーザーのものか確認
+  const sub = liff.getDecodedIDToken()?.sub;
+  let savedSub = null; try { savedSub = JSON.parse(atob(saved.split(".")[0].replace(/-/g, "+").replace(/_/g, "/"))).sub; } catch {}
+  if (saved && sub && savedSub === sub) { token = saved; return; }
+  localStorage.removeItem(TOKEN_KEY);
+  try {
+    token = (await api("session", { idToken: liff.getIDToken() })).token;
+    localStorage.setItem(TOKEN_KEY, token);
+  } catch (e) {
+    // IDトークンの期限切れなど：一度だけ再ログイン
+    if (!sessionStorage.getItem("wa_relogin")) { sessionStorage.setItem("wa_relogin", "1"); liff.logout(); liff.login({ redirectUri: location.href }); return new Promise(() => {}); }
+    throw e;
+  }
+  sessionStorage.removeItem("wa_relogin");
+}
+
+async function call(action, data){
+  try { return await api(action, data, token); }
+  catch (e) {
+    if (e.status === 401 && localStorage.getItem(TOKEN_KEY)) { localStorage.removeItem(TOKEN_KEY); location.reload(); return new Promise(() => {}); }
+    if (e.status === 403) { await load(); return new Promise(() => {}); }
+    throw e;
+  }
+}
+
+async function load(){
+  const me = await call("me");
+  setToday(me.today);
+  if (me.salonName) { window.APP_CONFIG.SALON_NAME = me.salonName; document.title = me.salonName + " 体重記録"; }
+  if (!me.registered) return renderRegister(me.profile);
+  if (me.stopped) return renderStopped(me);
+  const m = { ...me.member, records: toMap(me.records) };
+  renderHome(m);
+}
+
+function renderRegister(p){
+  let pace = 3;
+  app.innerHTML = `<div>
+    <p style="font-size:20px;font-weight:800;margin:0">はじめまして、${esc(p.name)}さん</p>
+    <p class="muted" style="margin:2px 0 6px">最初に目標を登録しましょう</p>
+    <div class="row"><div><label for="st">開始体重（kg）</label><input id="st" type="number" inputmode="decimal" step="0.1" min="20" max="250" placeholder="例 60.0"></div>
+    <div><label for="gl">目標体重（kg）</label><input id="gl" type="number" inputmode="decimal" step="0.1" min="20" max="250" placeholder="例 54.0"></div></div>
+    <label>1ヶ月に減らすペース</label>${paceButtons(pace)}
+    <p class="muted" id="prev" style="min-height:2.8em;margin:8px 0 0"></p>
+    <p class="up" id="err" style="font-size:14px;min-height:1.4em;margin:0"></p>
+    <button class="btn" id="reg">登録してはじめる</button></div>`;
+  const preview = () => {
+    const s = parseFloat($("st").value), g = parseFloat($("gl").value);
+    if (!(s > 0 && g > 0 && g < s)) { $("prev").textContent = "開始体重と目標体重を入れると、達成の目安が表示されます。"; return; }
+    const m = { start: s, goal: g, pace, startDate: TODAY }, d = parse(reachDate(m));
+    $("prev").textContent = `${pace}%ペースなら1ヶ月後 ${kg(targetAt(m, ymd(addDays(parse(TODAY), 30))))}kg、目標達成は ${d.getFullYear()}年${d.getMonth()+1}月${d.getDate()}日ごろの予定です。`;
+  };
+  bindPace(app, v => { pace = v; preview(); });
+  $("st").oninput = $("gl").oninput = preview; preview();
+  $("reg").onclick = async () => {
+    $("reg").disabled = true;
+    try { await call("register", { start: $("st").value, goal: $("gl").value, pace }); toast("登録しました"); await load(); }
+    catch (e) { $("err").textContent = e.message; $("reg").disabled = false; }
+  };
+}
+
+function renderStopped(me){
+  const url = /^https:\/\//.test(me.payUrl || "") ? me.payUrl : "";
+  app.innerHTML = `<div class="stopbox">
+    <div class="ic">!</div>
+    <p style="font-size:20px;font-weight:800;margin:0">システムの利用が<br>停止されています</p>
+    <p class="muted" style="font-size:14px;margin:10px 0 18px">お支払いの確認ができ次第、サロンにて利用を再開いたします。下のボタンからお支払いページへお進みください。</p>
+    ${url ? `<a class="btn" href="${esc(url)}" target="_blank" rel="noopener">お支払いページへ</a>` : ""}
+    <p class="muted" style="margin-top:14px">ご不明な点はサロンまでお問い合わせください。</p></div>`;
+}
+
+const chip = (id, t, on) => `<label class="chip" for="${id}"><input type="checkbox" id="${id}"${on ? " checked" : ""}><span>${t}</span></label>`;
+let range = 30, editDate = null;
+function renderHome(m, focusForm){
+  const ed = editDate || TODAY, isToday = ed === TODAY;
+  const last = latest(m), diff = last ? last.w - m.start : 0;
+  const tr = m.records[ed] || {}, has = !!m.records[ed];
+  const r = reachDate(m);
+  app.innerHTML = `
+    <div><p style="font-size:13px;margin:0" class="muted">${esc(window.APP_CONFIG.SALON_NAME || "")}　${esc(m.name)}さん</p>
+      <p style="margin:0;font-weight:800;font-size:18px">目標 ${kg(m.goal)}kg・月${m.pace}%ペース</p></div>
+    <div class="box stats">
+      <div><small>開始体重</small><b>${kg(m.start)}</b><small>${md(m.startDate)}</small></div>
+      <div><small>最新の朝体重</small><b class="big">${kg(last?.w)}</b><small>${last ? md(last.date) : ""}</small></div>
+      <div><small>開始からの変化</small><b class="${diff<=0?"down":"up"}">${diff>0?"+":""}${diff.toFixed(1)}</b><small>${(diff/m.start*100).toFixed(1)}%</small></div>
+    </div>
+    <form class="box" id="form" novalidate>
+      <div class="ghd"><h3 style="margin:0">${isToday ? "今日の記録" : "過去の記録を" + (has ? "修正" : "入力")}</h3>
+        ${isToday ? "" : `<button type="button" class="btn sub small" id="backToday">今日に戻る</button>`}</div>
+      <label for="f-date">日付</label><input id="f-date" type="date" value="${ed}" max="${TODAY}">
+      <p class="muted" style="margin:6px 0 0">${ed >= m.startDate ? `目標ラインでは ${md(ed)} の朝 <b>${kg(targetAt(m, ed))}kg</b>` : "開始日より前の日付です"}</p>
+      <div class="row"><div><label for="f-am">朝の体重（kg）</label><input id="f-am" type="number" inputmode="decimal" step="0.1" min="20" max="250" placeholder="${kg(last?.w ?? m.start)}" value="${tr.am ?? ""}"></div>
+      <div><label for="f-pm">夜の体重（kg）</label><input id="f-pm" type="number" inputmode="decimal" step="0.1" min="20" max="250" value="${tr.pm ?? ""}"></div></div>
+      <div class="row"><div><label for="f-fat">体脂肪率（%）</label><input id="f-fat" type="number" inputmode="decimal" step="0.1" min="3" max="70" value="${tr.fat ?? ""}"></div>
+      <div><label for="f-water">水分（L）</label><input id="f-water" type="number" inputmode="decimal" step="0.1" min="0" max="10" value="${tr.water ?? ""}"></div></div>
+      <div class="row"><div><label for="f-sleep">寝た時刻</label><input id="f-sleep" type="time" value="${tr.sleep ?? ""}"></div>
+      <div><label for="f-wake">起きた時刻</label><input id="f-wake" type="time" value="${tr.wake ?? ""}"></div></div>
+      <p class="muted" id="sl" style="margin:4px 0 0;min-height:1.4em"></p>
+      <label for="f-dinner">夕食の食べ終わり時刻</label><input id="f-dinner" type="time" value="${tr.dinnerEnd ?? ""}">
+      <label>体調</label><div class="chips">${chip("f-period","生理日",tr.period)}${chip("f-const","便秘",tr.constipation)}</div>
+      <label>外食</label><div class="chips">${chip("f-ob","朝",tr.out?.b)}${chip("f-ol","昼",tr.out?.l)}${chip("f-od","夜",tr.out?.d)}</div>
+      <button class="btn" id="save" type="submit" style="margin-top:14px">${has ? "この日の記録を更新" : "記録を保存"}</button>
+      ${has ? `<button class="btn del" id="del" type="button" style="margin-top:8px">この日の記録を削除</button>` : ""}
+    </form>
+    <div class="box">
+      <div class="ghd"><h3 style="margin:0">体重グラフ</h3><div style="width:180px" id="mSeg">${rangeSeg(range)}</div></div>
+      <div class="fig" id="mFig"><svg role="img" aria-label="朝・夜の体重と目標ラインのグラフ"></svg></div>
+      ${legend(m)}
+      ${r ? `<p class="muted" style="margin:4px 0 0">目標達成の予定日：${parse(r).getFullYear()}年${md(r)}</p>` : ""}
+    </div>
+    <div class="box"><h3>直近5日の記録</h3>${recTable(m, allDays(m).slice(-5).reverse(), { edit: true, sel: has ? ed : null })}</div>
+    <div class="box">
+      <h3>目標の設定</h3>
+      <div class="row"><div><label for="g-st">開始体重（kg）</label><input id="g-st" type="number" inputmode="decimal" step="0.1" value="${m.start}"></div>
+      <div><label for="g-gl">目標体重（kg）</label><input id="g-gl" type="number" inputmode="decimal" step="0.1" value="${m.goal}"></div></div>
+      <label>1ヶ月に減らすペース</label>${paceButtons(m.pace)}
+      <button class="btn sub" id="gSave" type="button" style="margin-top:12px">目標を保存</button>
+    </div>`;
+
+  const showSleep = () => { const l = sleepLen({ sleep: $("f-sleep").value, wake: $("f-wake").value }); $("sl").textContent = l != null ? `睡眠時間 ${sleepTxt(l)}` : ""; };
+  $("f-sleep").oninput = $("f-wake").oninput = showSleep; showSleep();
+  $("f-date").onchange = e => { const v = e.target.value; if (!v || v > TODAY) { toast("今日より先の日付は選べません"); e.target.value = ed; return; } editDate = v; renderHome(m, true); };
+  $("backToday") && ($("backToday").onclick = () => { editDate = null; renderHome(m, true); });
+  $("form").onsubmit = async e => {
+    e.preventDefault();
+    const body = { am: $("f-am").value, pm: $("f-pm").value, fat: $("f-fat").value, water: $("f-water").value,
+      sleep: $("f-sleep").value, wake: $("f-wake").value, dinnerEnd: $("f-dinner").value,
+      period: $("f-period").checked, constipation: $("f-const").checked, out: { b: $("f-ob").checked, l: $("f-ol").checked, d: $("f-od").checked } };
+    $("save").disabled = true;
+    try { await call("saveRecord", { date: ed, ...body }); toast(`${md(ed)} の記録を保存しました`); await load(); }
+    catch (err) { toast(err.message); $("save").disabled = false; }
+  };
+  $("del") && twoStep($("del"), "この日の記録を削除", "もう一度押すと削除します", async () => {
+    try { await call("deleteRecord", { date: ed }); toast(`${md(ed)} の記録を削除しました`); await load(); } catch (err) { toast(err.message); }
+  });
+  app.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => { editDate = b.dataset.edit; renderHome(m, true); });
+  $("mSeg").querySelectorAll("button").forEach(b => b.onclick = () => { range = Number(b.dataset.r); renderHome(m); });
+  let newPace = m.pace; bindPace(app, v => newPace = v);
+  $("gSave").onclick = async () => {
+    try { await call("goal", { start: $("g-st").value, goal: $("g-gl").value, pace: newPace }); toast("目標を保存しました"); await load(); }
+    catch (err) { toast(err.message); }
+  };
+  drawChart(m, $("mFig"), range);
+  if (focusForm) $("form").scrollIntoView({ block: "start" });
+}
+
+login().then(load).catch(e => fail(e.message));
+}
