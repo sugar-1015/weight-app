@@ -23,9 +23,10 @@ const P = window.PAY || {}, app = document.getElementById("app");
 const esc = (s = "") => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const url = u => /^https:\/\//.test(u || "") ? u : "";
 const yen = n => Number(n).toLocaleString("ja-JP");
-const card = url(P.cardPaymentUrl), bank = P.bank && P.bank.bankName;
+const card = url(P.cardPaymentUrl) || (P.demo ? "#demo" : ""), bank = P.bank && P.bank.bankName;
 document.title = (P.salonName ? P.salonName + " " : "") + "お支払いのご案内";
 app.innerHTML = `
+  ${P.demo ? `<div class="box" style="background:color-mix(in srgb,var(--acc) 16%,transparent);font-size:14px">これは見本のページです。料金や振込先は仮の内容で、実際のお支払いはできません。</div>` : ""}
   <div><p class="muted" style="margin:0">${esc(P.salonName || "")}</p>
     <h1 style="font-size:26px;margin:2px 0 0">お支払いのご案内</h1></div>
   <div class="box">
@@ -35,7 +36,8 @@ app.innerHTML = `
   </div>
   ${card ? `<div class="box"><h3>クレジットカードでのお支払い</h3>
     <p class="muted" style="margin:0 0 10px">安全な決済ページに移動します。お支払い完了後、サロンで確認して利用を再開します。</p>
-    <a class="btn" href="${esc(card)}" target="_blank" rel="noopener">カードで支払う</a></div>` : ""}
+    <a class="btn" id="cardBtn" href="${esc(card)}" target="_blank" rel="noopener">カードで支払う</a>
+    <p class="muted" id="cardMsg" style="margin:8px 0 0"></p></div>` : ""}
   ${bank ? `<div class="box"><h3>銀行振込</h3><dl class="bank">
     <dt>銀行</dt><dd>${esc(P.bank.bankName)} ${esc(P.bank.branch || "")}</dd>
     <dt>口座</dt><dd>${esc(P.bank.type || "普通")} ${esc(P.bank.number || "")}</dd>
@@ -45,6 +47,8 @@ app.innerHTML = `
   <div class="box"><h3>お問い合わせ</h3>
     <p style="margin:0">${P.contact ? esc(P.contact) : "サロンまでお問い合わせください。"}</p></div>
   <p class="muted">お支払いの確認後、体重記録アプリを再びご利用いただけます。</p>`;
+const cb = document.getElementById("cardBtn");
+if (cb && card === "#demo") cb.onclick = e => { e.preventDefault(); document.getElementById("cardMsg").textContent = "見本のため、決済ページはまだ準備中です。"; };
 }
 </script>
 </body>
