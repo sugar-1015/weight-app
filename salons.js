@@ -4,7 +4,7 @@
 //   api  … サロンの Apps Script をウェブアプリとしてデプロイした URL（…/exec）
 //   liff … サロンの LINE Developers で発行した LIFF ID
 window.SALONS = {
-  "main": { api: "https://script.google.com/macros/s/XXXXXXXXXXXX/exec", liff: "2013030664-w1TwGInA" },
+  "main": { api: "https://script.google.com/macros/s/AKfycbx9GqriEDtxNjj7Rcp5iXITLj3z_nkvuK46S4EwnCrpvPUWQuOZjdCIIQAn_IICXJWq/exec", liff: "2013030664-w1TwGInA" },
 };
 
 // ===== URL の ?s= から、どのサロンかを決める =====
