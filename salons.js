@@ -1,20 +1,25 @@
-// ===== 導入サロンの一覧（運営者が管理） =====
-// サロンを追加するときは、1行足して GitHub に保存するだけです。
-//   キー（英小文字・数字・ハイフン）… URL の ?s= に使う名前
-//   api  … サロンの Apps Script をウェブアプリとしてデプロイした URL（…/exec）
-//   liff … サロンの LINE Developers で発行した LIFF ID
+// ===== どのサロンの画面かを、URLから決める =====
+// 新しいサロンは、スプレッドシートの設定画面が次の形のURLを自動で作ります。このファイルの編集は不要です。
+//   ?a=ウェブアプリのID&l=LIFF ID
+// 下の一覧は、設定画面ができる前に始めたサロン用です（?s=キー）。
 window.SALONS = {
   "main": { api: "https://script.google.com/macros/s/AKfycbx9GqriEDtxNjj7Rcp5iXITLj3z_nkvuK46S4EwnCrpvPUWQuOZjdCIIQAn_IICXJWq/exec", liff: "2013030664-w1TwGInA" },
 };
 
-// ===== URL の ?s= から、どのサロンかを決める =====
 (function () {
+  const read = q => {
+    const a = q.get("a"), l = q.get("l"), s = q.get("s");
+    if (a && /^[\w-]{20,200}$/.test(a)) return { KEY: a, API_URL: "https://script.google.com/macros/s/" + a + "/exec", LIFF_ID: /^\d+-\w+$/.test(l || "") ? l : "", SALON_NAME: "", SHARED: true };
+    if (s && Object.prototype.hasOwnProperty.call(window.SALONS, s)) return { KEY: s, API_URL: window.SALONS[s].api, LIFF_ID: window.SALONS[s].liff, SALON_NAME: "" };
+    return null;
+  };
   const q = new URLSearchParams(location.search);
-  let key = q.get("s");
+  let conf = read(q);
   // LINEログインから戻ったとき用に、liff.state の中も見る
-  if (!key && q.get("liff.state")) { try { key = new URLSearchParams(q.get("liff.state").split("?")[1] || "").get("s"); } catch (e) {} }
-  if (!key) { try { key = sessionStorage.getItem("wa_salon"); } catch (e) {} }
-  const s = key && Object.prototype.hasOwnProperty.call(window.SALONS, key) ? window.SALONS[key] : null;
-  if (s) { try { sessionStorage.setItem("wa_salon", key); } catch (e) {} }
-  window.APP_CONFIG = s ? { KEY: key, API_URL: s.api, LIFF_ID: s.liff, SALON_NAME: "" } : null;
+  if (!conf && q.get("liff.state")) conf = read(new URLSearchParams(q.get("liff.state").split("?")[1] || ""));
+  try {
+    if (conf) sessionStorage.setItem("wa_conf", JSON.stringify(conf));
+    else conf = JSON.parse(sessionStorage.getItem("wa_conf") || "null");
+  } catch (e) {}
+  window.APP_CONFIG = conf;
 })();

@@ -15,6 +15,7 @@ async function login(){
     token = (await api("session", { idToken: "dev:" + devName })).token;
     return;
   }
+  if (!cfg.LIFF_ID) cfg.LIFF_ID = (await api("config")).liffId;
   await liff.init({ liffId: cfg.LIFF_ID });
   if (!liff.isLoggedIn()) { liff.login({ redirectUri: location.href }); return new Promise(() => {}); }
   const saved = localStorage.getItem(TOKEN_KEY);
@@ -49,7 +50,7 @@ async function load(){
   if (me.salonName) { window.APP_CONFIG.SALON_NAME = me.salonName; document.title = me.salonName + " 体重記録"; }
   if (!me.registered) return renderRegister(me.profile);
   if (me.stopped) return renderStopped(me);
-  const m = { ...me.member, records: toMap(me.records) };
+  const m = { ...toMember(me.member), records: toMap(me.records) };
   renderHome(m);
 }
 
@@ -84,7 +85,8 @@ function renderStopped(me){
   app.innerHTML = `<div class="stopbox">
     <div class="ic">!</div>
     <p style="font-size:20px;font-weight:800;margin:0">システムの利用が<br>停止されています</p>
-    <p class="muted" style="font-size:14px;margin:10px 0 18px">お支払いの確認ができ次第、サロンにて利用を再開いたします。下のボタンからお支払いページへお進みください。</p>
+    <p class="muted" style="font-size:14px;margin:10px 0 18px">お支払いの確認ができ次第、サロンにて利用を再開いたします。${url ? "下のボタンからお支払いページへお進みください。" : ""}</p>
+    ${me.payNote ? `<div class="box" style="text-align:left;white-space:pre-line;overflow-wrap:anywhere;margin-bottom:18px">${esc(me.payNote)}</div>` : ""}
     ${url ? `<a class="btn" href="${esc(url)}" target="_blank" rel="noopener">お支払いページへ</a>` : ""}
     <p class="muted" style="margin-top:14px">ご不明な点はサロンまでお問い合わせください。</p></div>`;
 }

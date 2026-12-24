@@ -10,8 +10,9 @@ const WD = "日月火水木金土";
 const md = s => { const d = parse(s); return `${d.getMonth()+1}/${d.getDate()}`; };
 const mdw = s => `${md(s)}（${WD[parse(s).getDay()]}）`;
 const kg = v => v == null ? "―" : Number(v).toFixed(1);
+const isDate = s => /^\d{4}-\d{2}-\d{2}$/.test(s || "");
 let TODAY = ymd(new Date());
-const setToday = t => { if (t) TODAY = t; };
+const setToday = t => { if (isDate(t)) TODAY = t; };
 
 function toast(m){ const el = $("toast"); el.textContent = m; el.classList.add("show"); clearTimeout(toast.h); toast.h = setTimeout(() => el.classList.remove("show"), 2200); }
 
@@ -30,8 +31,16 @@ function downloadText(filename, text, type = "text/csv"){
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 3000);
 }
 
+// サーバーの応答を決まった型にそろえる（全サロンが同じ画面を使うので、想定外の値を画面に出さない）
+const toNum = v => v == null || v === "" || !isFinite(v) ? null : Number(v);
+const toTime = v => /^\d{2}:\d{2}$/.test(v || "") ? v : null;
+const toMember = m => ({ id: String(m.id), name: String(m.name ?? ""), status: m.status === "active" ? "active" : "stopped",
+  start: toNum(m.start) ?? 0, goal: toNum(m.goal) ?? 0, pace: toNum(m.pace) ?? 3, startDate: isDate(m.startDate) ? m.startDate : TODAY,
+  lastInput: isDate(m.lastInput) ? m.lastInput : null, latest: m.latest && isDate(m.latest.date) ? { date: m.latest.date, w: toNum(m.latest.w) } : null });
+const toRecord = r => ({ date: r.date, am: toNum(r.am), pm: toNum(r.pm), fat: toNum(r.fat), water: toNum(r.water), sleep: toTime(r.sleep), wake: toTime(r.wake), dinnerEnd: toTime(r.dinnerEnd),
+  period: !!r.period, constipation: !!r.constipation, out: r.out ? { b: !!r.out.b, l: !!r.out.l, d: !!r.out.d } : null });
 // 記録配列 → 日付をキーにした形へ
-const toMap = arr => Object.fromEntries((arr || []).map(r => [r.date, r]));
+const toMap = arr => Object.fromEntries((arr || []).filter(r => isDate(r.date)).map(r => [r.date, toRecord(r)]));
 const allDays = m => Object.keys(m.records).sort();
 const series = (m, k) => allDays(m).map(d => [d, m.records[d][k]]).filter(([, w]) => w != null);
 const latest = m => { const r = series(m, "am"); return r.length ? { date: r.at(-1)[0], w: r.at(-1)[1] } : null; };

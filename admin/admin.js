@@ -2,6 +2,8 @@
 {
 let members = [], filter = "all", aRange = 0;
 const TOKEN_KEY = "wa_admin_" + (window.APP_CONFIG?.KEY || "");
+const KNOWN_KEY = "wa_admin_known_" + (window.APP_CONFIG?.KEY || "");
+const known = () => { try { return !!localStorage.getItem(KNOWN_KEY); } catch { return false; } };
 const setTitle = n => { if (n) { $("title").textContent = n + " 体重記録 管理画面"; document.title = $("title").textContent; } };
 const show = (id, on) => $(id).classList.toggle("hide", !on);
 
@@ -16,11 +18,11 @@ async function csv(id){
   catch (e) { toast(e.message); }
 }
 function showLogin(){
-  if (!showLogin.named) { showLogin.named = true; api("config").then(r => setTitle(r.salonName)).catch(() => {}); } show("loginView", true); show("aList", false); show("aDetail", false); show("logout", false); $("pw").focus(); }
+  if (!showLogin.named) { showLogin.named = true; api("config").then(r => setTitle(r.salonName)).catch(() => {}); } $("user").value = window.APP_CONFIG.KEY; show("firstTime", !!window.APP_CONFIG.SHARED && !known()); show("loginView", true); show("aList", false); show("aDetail", false); show("logout", false); $("pw").focus(); }
 
 $("loginView").onsubmit = async e => {
   e.preventDefault(); $("lerr").textContent = "";
-  try { const r = await api("adminLogin", { password: $("pw").value }); sessionStorage.setItem(TOKEN_KEY, r.token); $("pw").value = ""; route(); }
+  try { const r = await api("adminLogin", { password: $("pw").value }); sessionStorage.setItem(TOKEN_KEY, r.token); try { localStorage.setItem(KNOWN_KEY, "1"); } catch {} $("pw").value = ""; route(); }
   catch (err) { $("lerr").textContent = err.message; }
 };
 $("logout").onclick = () => { sessionStorage.removeItem(TOKEN_KEY); showLogin(); };
@@ -34,7 +36,7 @@ async function setStatus(m, status){
 }
 
 async function loadList(){
-  const r = await call("adminMembers"); setToday(r.today); setTitle(r.salonName); members = r.members; renderList();
+  const r = await call("adminMembers"); setToday(r.today); setTitle(r.salonName); members = r.members.map(toMember); renderList();
 }
 function renderList(){
   show("loginView", false); show("aDetail", false); show("aList", true); show("logout", true);
@@ -66,7 +68,7 @@ $("q").oninput = renderList; $("sort").onchange = renderList;
 
 async function loadDetail(id){
   const r = await call("adminMember", { id }); setToday(r.today);
-  renderDetail({ ...r.member, records: toMap(r.records) });
+  renderDetail({ ...toMember(r.member), records: toMap(r.records) });
 }
 function renderDetail(m){
   show("loginView", false); show("aList", false); show("aDetail", true); show("logout", true);
@@ -106,6 +108,6 @@ function route(){
   window.scrollTo({ top: 0 });
 }
 addEventListener("hashchange", route);
-if (!window.APP_CONFIG) { $("lerr").textContent = "サロンが指定されていません。URLの最後に ?s=サロンのキー を付けてください"; show("loginView", true); }
+if (!window.APP_CONFIG) { $("lerr").textContent = "サロンが指定されていません。スプレッドシートの「体重記録アプリ」→「設定をはじめる・変更する」から開いてください"; show("loginView", true); }
 else route();
 }

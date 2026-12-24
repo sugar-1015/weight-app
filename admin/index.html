@@ -15,6 +15,8 @@
 
   <form class="login-card hide" id="loginView">
     <h2 style="margin:0 0 8px">管理者ログイン</h2>
+    <p class="muted hide" id="firstTime">この端末で初めて開く管理画面です。自分のサロンのスプレッドシートから開いたか確かめてから、パスワードを入力してください。</p>
+    <input id="user" type="text" autocomplete="username" class="hide" tabindex="-1" aria-hidden="true">
     <label for="pw">パスワード</label><input id="pw" type="password" autocomplete="current-password" required>
     <p class="up" id="lerr" style="font-size:14px;min-height:1.4em;margin:6px 0"></p>
     <button class="btn" type="submit">ログイン</button>
@@ -39,8 +41,8 @@
   <section id="aDetail" class="hide"></section>
 </div>
 <div class="toast" id="toast" role="status"></div>
-<script src="../salons.js?v=2"></script>
-<script src="../common.js?v=2"></script>
-<script src="admin.js?v=2"></script>
+<script src="../salons.js?v=3"></script>
+<script src="../common.js?v=3"></script>
+<script src="admin.js?v=3"></script>
 </body>
 </html>

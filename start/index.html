@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>体重記録アプリのはじめかた</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@400;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../common.css">
+<style>
+main{max-width:720px;margin:0 auto;padding:40px 20px 72px;line-height:1.8}
+h1{font-size:clamp(28px,6vw,38px);line-height:1.25}
+h2{font-size:21px;margin:40px 0 8px}
+main li{margin:6px 0}main ul,main ol{padding-left:1.5em}
+.btn{max-width:360px;margin:16px 0}
+.btn[aria-disabled=true]{background:var(--soft);color:var(--muted);border:1px solid var(--line)}
+a{color:var(--gd)}a.btn{color:#fff}
+</style>
+</head>
+<body>
+<main>
+<h1>体重記録アプリのはじめかた</h1>
+<p>会員がLINEで毎日の体重を記録し、サロンが管理画面で見守れるアプリです。設定はパソコンで行います。</p>
+
+<h2>用意するもの</h2>
+<ul>
+<li><b>サロン用のGoogleアカウント</b>。会員の体調も記録するので、先に<a href="https://myaccount.google.com/security" target="_blank" rel="noopener">2段階認証</a>をオンにしてください。</li>
+<li><b>サロンのLINE公式アカウント</b>と、それを管理しているLINEアカウント</li>
+</ul>
+
+<h2>1. シートをコピーする</h2>
+<p>サロン用のGoogleアカウントで開き、「コピーを作成」を押します。会員の記録は、コピーしたあなたのシートにだけ保存されます。</p>
+<a class="btn" id="copy" target="_blank" rel="noopener">シートをコピーする</a>
+
+<h2>2. 設定画面を開く</h2>
+<p>コピーしたシートの上のメニューから「<b>体重記録アプリ</b>」→「<b>設定をはじめる・変更する</b>」を押します。メニューが出るまで10秒ほどかかります。</p>
+<p>初回だけ、Googleの許可を求められます。</p>
+<ol>
+<li>「続行」または「OK」を押し、サロン用のアカウントを選ぶ</li>
+<li>「このアプリは Google で確認されていません」と出たら、「<b>詳細</b>」→「<b>（安全ではないページ）に移動</b>」を押す</li>
+<li>内容を確かめて「<b>許可</b>」を押す</li>
+<li>もう一度、メニューから「設定をはじめる・変更する」を押す</li>
+</ol>
+<p class="muted">警告が出るのは、Googleの審査を受けていない個人配布のプログラムだからです。許可した権限は、あなたのアカウントにコピーされたプログラムが、シートの読み書きとLINEとの通信に使います。中身はシートの「拡張機能」→「Apps Script」で見られます。</p>
+
+<h2>3. 設定画面の案内どおりに進める</h2>
+<p>サロン名の入力、アプリの公開、LINEとの接続、仕上げの順に進みます。途中で閉じても、同じメニューから続きができます。</p>
+
+<h2>困ったとき</h2>
+<ul>
+<li><b>メニューが出ない</b>：シートを再読み込みして、10秒ほど待ってください。</li>
+<li><b>会員がログインできない</b>：LINE Developersのチャネルが「公開」になっているか確認してください。</li>
+<li><b>パスワードを忘れた</b>：設定画面の「1 サロン情報」で新しいパスワードを入れて保存してください。</li>
+<li><b>シートの共有</b>：会員の記録が入るので、コピーしたシートは誰とも共有しないでください。</li>
+</ul>
+</main>
+<script src="template.js"></script>
+<script>
+{
+const a = document.getElementById("copy"), id = window.TEMPLATE_ID;
+if (/^[\w-]{20,}$/.test(id)) a.href = "https://docs.google.com/spreadsheets/d/" + id + "/copy";
+else { a.textContent = "準備中です"; a.setAttribute("aria-disabled", "true"); }
+}
+</script>
+</body>
+</html>
