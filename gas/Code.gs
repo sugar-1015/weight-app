@@ -10,6 +10,7 @@
  *   PAY_URL          … 利用停止中の会員に案内する支払いページURL（任意）
  *   API_ID           … このスクリプトを公開したウェブアプリのID
  *   LINE_CHANNEL_ID  … LINEログインチャネルのチャネルID
+ *   OLD_CHANNEL_IDS  … チャネルを変えたときの、前のチャネルID（前の会員用URLも使えるように）
  *   LIFF_ID          … 自動で登録した LIFF アプリのID
  *   LIFF_API_ID      … LIFF に登録済みのウェブアプリID（API_ID と違うときは登録し直しが必要）
  *   SESSION_SECRET / INSTALL_ID / SHEET_ID … 自動で作ります
@@ -43,12 +44,14 @@ function openSetup() {
 
 // ===== 設定画面から呼ぶ処理 =====
 const LIFF_API = "https://api.line.me/liff/v1/apps";
+// 前の方法（?s=main）で始めたサロンのウェブアプリID。このサロンだけが ?s=main の LIFF を引き継ぐ
+const OLD_STYLE_API_ID = "AKfycbx9GqriEDtxNjj7Rcp5iXITLj3z_nkvuK46S4EwnCrpvPUWQuOZjdCIIQAn_IICXJWq";
 function setupState() {
   const p = PropertiesService.getScriptProperties().getProperties(), apiId = p.API_ID || "";
   return {
     salonName: p.SALON_NAME || "", hasPassword: !!p.ADMIN_PASSWORD, payNote: p.PAY_NOTE || "", payUrl: p.PAY_URL || "",
     editorUrl: "https://script.google.com/home/projects/" + ScriptApp.getScriptId() + "/edit",
-    apiUrl: apiId ? execUrl(apiId) : "", channelId: p.LINE_CHANNEL_ID || "",
+    apiUrl: apiId ? execUrl(apiId) : "", channelId: p.LINE_CHANNEL_ID || "", hasMembers: rows(SHEET_MEMBERS).length > 0,
     salonDone: !!(p.SALON_NAME && p.ADMIN_PASSWORD), apiDone: !!apiId, lineDone: !!(p.LIFF_ID && apiId && p.LIFF_API_ID === apiId),
     memberUrl: p.LIFF_ID ? "https://liff.line.me/" + p.LIFF_ID : "", adminUrl: apiId ? WEB_URL + "admin/?a=" + apiId : "",
     consoleUrl: "https://developers.line.biz/console/" + (p.LINE_CHANNEL_ID ? "channel/" + p.LINE_CHANNEL_ID + "/basics" : ""),
@@ -94,19 +97,25 @@ function connectLine(channelId, secret) {
   const list = call("get", LIFF_API);
   if (list.code !== 200 && list.code !== 404) throw new Error("LINEに登録できませんでした。「LINEログイン」のチャネルか確認してください（番号 " + list.code + "）");
   const apps = (list.code === 200 && list.body.apps) || [], saved = prop("LIFF_ID");
-  const old = apps.filter(a => a.liffId === saved)[0] || apps.filter(a => String(a.view && a.view.url).indexOf(WEB_URL) === 0)[0];
+  // 同じチャネルに他のサロンの LIFF があっても、このサロンのもの以外には触らない
+  const isMine = u => u.split(/[?&]/).indexOf("a=" + apiId) > 0 || (apiId === OLD_STYLE_API_ID && u === WEB_URL + "?s=main");
+  const old = apps.filter(a => a.liffId === saved)[0] || apps.filter(a => isMine(String(a.view && a.view.url)))[0];
   const app = l => ({ view: { type: "full", url: WEB_URL + "?a=" + apiId + (l ? "&l=" + l : "") }, description: "体重記録", scope: ["openid", "profile"], botPrompt: "normal" });
   let liffId = old && old.liffId;
   if (!liffId) {
     const r = call("post", LIFF_API, app(""));
+    if (r.code === 400 && apps.length >= 30) throw new Error("このチャネルには、登録できる上限の30件がすでに入っています。新しいチャネルを作ってください");
     if (r.code !== 200 || !r.body.liffId) throw new Error("LINEに登録できませんでした。「LINEログイン」のチャネルか確認してください（番号 " + r.code + "）");
     liffId = r.body.liffId;
   }
   const up = call("put", LIFF_API + "/" + liffId, app(liffId));
   if (up.code !== 200) throw new Error("LINEへの登録が途中で止まりました。もう一度押してください（番号 " + up.code + "）");
-  PropertiesService.getScriptProperties().setProperties({ LINE_CHANNEL_ID: id, LIFF_ID: liffId, LIFF_API_ID: apiId });
+  const before = prop("LINE_CHANNEL_ID"), olds = oldChannels().filter(c => c !== id);
+  if (before && before !== id && olds.indexOf(before) < 0) olds.push(before);
+  PropertiesService.getScriptProperties().setProperties({ LINE_CHANNEL_ID: id, OLD_CHANNEL_IDS: olds.join(","), LIFF_ID: liffId, LIFF_API_ID: apiId });
   return setupState();
 }
+const oldChannels = () => (prop("OLD_CHANNEL_IDS") || "").split(",").filter(Boolean);
 function lineFetch(url, opt) {
   const res = UrlFetchApp.fetch(url, Object.assign({ muteHttpExceptions: true }, opt));
   let body = {}; try { body = JSON.parse(res.getContentText()); } catch (_) {}
@@ -259,12 +268,11 @@ function withLock(fn) {
 
 // ===== LINE の本人確認 =====
 function verifyLine(idToken) {
-  const res = UrlFetchApp.fetch("https://api.line.me/oauth2/v2.1/verify", {
-    method: "post", muteHttpExceptions: true,
-    payload: { id_token: idToken, client_id: prop("LINE_CHANNEL_ID") || "" },
-  });
-  if (res.getResponseCode() !== 200) return null;
-  return JSON.parse(res.getContentText()); // { sub, name, picture, ... }
+  for (const id of [prop("LINE_CHANNEL_ID") || ""].concat(oldChannels())) {
+    const res = UrlFetchApp.fetch("https://api.line.me/oauth2/v2.1/verify", { method: "post", muteHttpExceptions: true, payload: { id_token: idToken, client_id: id } });
+    if (res.getResponseCode() === 200) return JSON.parse(res.getContentText()); // { sub, name, picture, ... }
+  }
+  return null;
 }
 function memberSession(req) {
   const s = readToken(req.token, "member");
@@ -469,6 +477,7 @@ ol{padding-left:1.5em;margin:10px 0}li{margin:5px 0}.tabs li{margin:0}
 <li>「<b>新規チャネル作成</b>」→「<b>LINEログイン</b>」。チャネル名は「体重記録」など（「LINE」の文字は使えません）、アプリタイプは「<b>ウェブアプリ</b>」</li>
 <li>できたチャネルの「<b>チャネル基本設定</b>」から、次の2つをコピーして貼り付ける</li>
 </ol>
+<p class="muted">複数のサロンで1つのチャネルを使うときは、同じチャネルIDとチャネルシークレットを入れます。サロンごとに別の会員用URLができます。</p>
 <label for="cid">チャネルID</label><input id="cid" inputmode="numeric" autocomplete="off">
 <label for="sec">チャネルシークレット <small>登録に使うだけで、保存しません</small></label><input id="sec" type="password" autocomplete="off">
 <button class="main" type="submit">LINEにアプリを登録する</button>
@@ -477,7 +486,7 @@ ol{padding-left:1.5em;margin:10px 0}li{margin:5px 0}.tabs li{margin:0}
 <div id="s4" hidden>
 <h2>あと2つで使えます</h2>
 <ol>
-<li><a id="channel">LINEのチャネルの画面</a>を開き、上の「<b>開発中</b>」を押して「<b>公開</b>」にする<br><span class="muted">公開にしないと、会員がログインできません。同じ画面の「リンクされたLINE公式アカウント」でサロンの公式アカウントを選ぶと、友だち追加も案内できます。</span></li>
+<li><a id="channel">LINEのチャネルの画面</a>を開き、上の「<b>開発中</b>」を押して「<b>公開</b>」にする<br><span class="muted">公開にしないと、会員がログインできません。同じ画面の「リンクされたLINE公式アカウント」でサロンの公式アカウントを選ぶと、友だち追加も案内できます。複数のサロンで1つのチャネルを使うときは、他のサロンの会員にも案内が出るので、リンクしないでください。</span></li>
 <li><a href="https://manager.line.biz/">LINE公式アカウントの管理画面</a>の「<b>リッチメニュー</b>」で、ボタンの「リンク」に会員用のURLを入れる</li>
 </ol>
 <label for="mu">会員用のURL</label><div class="copy"><input id="mu" readonly><button type="button" data-copy="mu">コピー</button></div>
@@ -489,7 +498,7 @@ ol{padding-left:1.5em;margin:10px 0}li{margin:5px 0}.tabs li{margin:0}
 
 <script>
 /*PASSWORD_STRENGTH*/
-var $ = function (id) { return document.getElementById(id); }, S = null, step = 1, okWeak = "";
+var $ = function (id) { return document.getElementById(id); }, S = null, step = 1, okWeak = "", okChannel = "";
 function run(fn, args, done, btn) {
   $("err").textContent = "";
   var label = btn && btn.textContent; if (btn) { btn.disabled = true; btn.textContent = "確認中…"; }
@@ -530,7 +539,13 @@ $("s1").onsubmit = function (e) {
   run("saveSalon", [{ salonName: $("name").value, password: v, payNote: $("note").value, payUrl: $("pay").value }], function (s) { btn.textContent = "保存して次へ"; fill(s); show(s.apiDone ? (s.lineDone ? 4 : 3) : 2); }, btn);
 };
 $("s2").onsubmit = function (e) { e.preventDefault(); run("saveApiUrl", [$("api").value], function (s) { fill(s); show(s.lineDone ? 4 : 3); }, $("s2").querySelector(".main")); };
-$("s3").onsubmit = function (e) { e.preventDefault(); run("connectLine", [$("cid").value, $("sec").value], function (s) { fill(s); show(4); }, $("s3").querySelector(".main")); };
+$("s3").onsubmit = function (e) {
+  e.preventDefault(); var c = $("cid").value.trim();
+  if (S.hasMembers && S.channelId && c !== S.channelId && okChannel !== c) {
+    okChannel = c; $("err").textContent = "チャネルを変えると、会員用のURLが新しくなります。新しいチャネルは、必ず前と同じプロバイダーの中に作ってください。違うと、会員が別の人として扱われ、これまでの記録が出なくなります。確認できたら、もう一度ボタンを押してください。"; return;
+  }
+  run("connectLine", [$("cid").value, $("sec").value], function (s) { fill(s); show(4); }, $("s3").querySelector(".main"));
+};
 document.querySelectorAll("[data-copy]").forEach(function (b) { b.onclick = function () { $(b.dataset.copy).select(); document.execCommand("copy"); b.textContent = "コピーしました"; setTimeout(function () { b.textContent = "コピー"; }, 1500); }; });
 run("setupState", [], function (s) { $("loading").hidden = true; fill(s); show(!s.salonDone ? 1 : !s.apiDone ? 2 : !s.lineDone ? 3 : 4); });
 </script></body></html>
