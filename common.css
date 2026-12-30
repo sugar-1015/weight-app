@@ -127,3 +127,7 @@ textarea{width:100%;font:inherit;padding:10px 12px;border:1px solid var(--line);
 textarea:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 .qa{padding:16px 18px;border-bottom:1px solid var(--line)}.qa:last-child{border-bottom:0}
 .qa p{margin:8px 0 0;white-space:pre-line;overflow-wrap:anywhere;max-width:70ch}
+.msg img{display:block;width:100%;max-height:260px;object-fit:cover;border-radius:10px;margin:2px 0 6px}
+.pick{display:flex;align-items:center;gap:12px}.pick label{margin:0;color:var(--ink)}.pick input{position:absolute;opacity:0;width:1px;height:1px;min-height:0;padding:0}
+.pick:has(input:focus-visible) label{outline:3px solid var(--acc);outline-offset:2px}
+.prev{display:flex;align-items:center;gap:10px}.prev[hidden]{display:none}.prev img{width:56px;height:56px;object-fit:cover;border-radius:8px}.prev button{min-height:44px;text-decoration:underline}

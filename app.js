@@ -52,8 +52,8 @@ async function load(){
   if (me.salonName) { window.APP_CONFIG.SALON_NAME = me.salonName; document.title = me.salonName + " 体重記録"; }
   if (!me.registered) return renderRegister(me.profile);
   if (me.stopped) return renderStopped(me);
-  const m = { ...toMember(me.member), records: toMap(me.records), ai: me.ai === true };
-  if (openAi) { openAi = false; if (m.ai) return renderChat(m); toast("AI相談は、いま使えません"); }
+  const m = { ...toMember(me.member), records: toMap(me.records), ai: me.ai === true, aiPhoto: me.aiPhoto === true };
+  if (openAi) { openAi = false; if (m.ai) return renderChat(m); toast("相談は、いま使えません"); }
   renderHome(m);
 }
 
@@ -104,7 +104,7 @@ function renderHome(m, focusForm){
   app.innerHTML = `
     <div><p style="font-size:13px;margin:0" class="muted">${esc(window.APP_CONFIG.SALON_NAME || "")}　${esc(m.name)}さん</p>
       <p style="margin:0;font-weight:800;font-size:18px">目標 ${kg(m.goal)}kg・月${m.pace}%ペース</p></div>
-    ${m.ai ? `<button type="button" class="btn sub" id="aiOpen">AIに相談する</button>` : ""}
+    ${m.ai ? `<button type="button" class="btn sub" id="aiOpen">相談する</button>` : ""}
     <div class="box stats">
       <div><small>開始体重</small><b>${kg(m.start)}</b><small>${md(m.startDate)}</small></div>
       <div><small>最新の朝体重</small><b class="big">${kg(last?.w)}</b><small>${last ? md(last.date) : ""}</small></div>
@@ -172,18 +172,21 @@ function renderHome(m, focusForm){
 }
 
 // ===== AI相談 =====
-const AI_OK_KEY = "wa_ai_ok_" + (window.APP_CONFIG?.KEY || "");
+// 見出しやボタンは「相談」とだけ書く。ただし、AIが答えることの表示は消さない
+// （Anthropicの利用規定で、会員向けのAIは、相手がAIだと画面で知らせることが必要）
+const AI_OK_KEY = "wa_ai_ok2_" + (window.APP_CONFIG?.KEY || "");
 async function renderChat(m){
   let agreed = false; try { agreed = !!localStorage.getItem(AI_OK_KEY); } catch {}
-  const head = `<div class="ghd"><h2>AIに相談</h2><button type="button" class="btn sub small" id="aiBack">記録に戻る</button></div>`;
+  const head = `<div class="ghd"><h2>相談</h2><button type="button" class="btn sub small" id="aiBack">記録に戻る</button></div>`;
   const back = () => { $("aiBack").onclick = () => renderHome(m); };
   scrollTo({ top: 0 });
   if (!agreed) {
     app.innerHTML = head + `<div class="box"><h3>はじめにお読みください</h3><ul class="notes">
-      <li>書いた質問は、回答を作るために、AIのサービス（アメリカのAnthropic社）に送られます。名前や体重の記録は送りません。</li>
-      <li>質問と回答は記録され、サロンのスタッフが見ます。</li>
-      <li>名前や電話番号など、個人がわかることは書かないでください。</li>
-      <li>AIの答えは間違うことがあります。体調が心配なときは、医療機関に相談してください。</li></ul>
+      <li>ご質問には、AIが自動でお答えします。</li>
+      <li>書いた質問${m.aiPhoto ? "と送った写真" : ""}は、回答を作るために、外部のサービス（アメリカのAnthropic社）に送られます。名前や体重の記録は送りません。</li>
+      <li>質問と回答は記録され、サロンのスタッフが見ます。${m.aiPhoto ? "写真はサロンのシートには保存されません。" : ""}</li>
+      <li>名前や電話番号など、個人がわかることは書かないでください。${m.aiPhoto ? "写真には、人の顔や書類などが写らないようにしてください。" : ""}</li>
+      <li>回答は間違うことがあります。体調が心配なときは、医療機関に相談してください。</li></ul>
       <button class="btn" id="aiOk">同意して相談する</button></div>`;
     back();
     $("aiOk").onclick = () => { try { localStorage.setItem(AI_OK_KEY, "1"); } catch {} chatView(m, head, back); };
@@ -191,25 +194,49 @@ async function renderChat(m){
   }
   chatView(m, head, back);
 }
+// 写真を長い辺1024pxのJPEGに縮める（位置情報などの付属データも消える）
+async function shrink(file){
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image(); img.src = url; await img.decode();
+    const k = Math.min(1, 1024 / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k));
+    const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL("image/jpeg", 0.8);
+  } finally { URL.revokeObjectURL(url); }
+}
 async function chatView(m, head, back){
-  app.innerHTML = head + `<div class="chat" id="chat" role="log" aria-live="polite"><p class="msg ai">こんにちは。食事や体重のこと、サロンのことを聞いてください。</p></div>
+  app.innerHTML = head + `<div class="chat" id="chat" role="log" aria-live="polite"><p class="msg ai">こんにちは。食事や体重のこと、サロンのことなど、気になることをお気軽にどうぞ。${m.aiPhoto ? "食事の写真を送っていただければ、バランスを見てお返事します。" : ""}</p></div>
+    ${m.aiPhoto ? `<div class="pick"><label class="btn sub small" for="photo">食事の写真を選ぶ</label><input id="photo" type="file" accept="image/*"><span class="prev" id="prev" hidden><img id="prevImg" alt="選んだ写真"><button type="button" class="linkbtn" id="unpick">取り消す</button></span></div>` : ""}
     <form class="ask" id="ask"><textarea id="q" rows="2" maxlength="500" aria-label="質問" placeholder="例 体重が減らなくなりました"></textarea><button class="btn small" id="send">送る</button></form>
-    <p class="muted" style="margin:0">AIの答えは間違うことがあります。お急ぎのときはサロンにご連絡ください。</p>`;
+    <p class="muted" style="margin:0">AIが自動でお答えしています。間違うこともあるので、お急ぎのときはサロンにご連絡ください。</p>`;
   back();
   const add = (cls, text) => { const p = document.createElement("p"); p.className = "msg " + cls; p.textContent = text; $("chat").append(p); return p; };
   const down = () => $("ask")?.scrollIntoView({ block: "end" });
   const chat = $("chat");
+  let photo = "";
+  const setPhoto = v => { photo = v; $("prev").hidden = !v; if (v) $("prevImg").src = v; else $("prevImg").removeAttribute("src"); };
+  if (m.aiPhoto) {
+    $("photo").onchange = async e => {
+      const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+      try { const v = await shrink(f); if (chat.isConnected) { setPhoto(v); down(); } } catch { toast("この写真は読み込めませんでした。別の写真を選んでください"); }
+    };
+    $("unpick").onclick = () => setPhoto("");
+  }
   $("send").disabled = true;
   try { const r = await call("aiHistory"); if (!chat.isConnected) return; (r.items || []).forEach(i => { add("me", String(i.q)); add("ai", String(i.a)); }); }
   catch (e) { if (!chat.isConnected) return; toast(e.message); }
   $("send").disabled = false; down();
   $("ask").onsubmit = async e => {
     e.preventDefault();
-    const q = $("q").value.trim(); if (!q || $("send").disabled) return;
+    const q = $("q").value.trim(); if ((!q && !photo) || $("send").disabled) return;
+    const sent = photo;
     $("send").disabled = true; $("q").value = "";
-    const mine = add("me", q), wait = add("ai wait", "回答を考えています…"); down();
-    try { const r = await call("aiAsk", { question: q }); wait.className = "msg ai"; wait.textContent = String(r.answer); }
-    catch (err) { mine.remove(); wait.className = "msg err"; wait.textContent = err.message; if (chat.isConnected && !$("q").value) $("q").value = q; }
+    const mine = add("me", q);
+    if (sent) { const i = new Image(); i.src = sent; i.alt = "送った食事の写真"; mine.prepend(i); setPhoto(""); }
+    const wait = add("ai wait", "お待ちください…"); down();
+    try { const r = await call("aiAsk", { question: q, ...(sent ? { photo: sent.split(",")[1] } : {}) }); wait.className = "msg ai"; wait.textContent = String(r.answer); }
+    catch (err) { mine.remove(); wait.className = "msg err"; wait.textContent = err.message; if (chat.isConnected) { if (!$("q").value) $("q").value = q; if (sent && !photo) setPhoto(sent); } }
     if (chat.isConnected) { $("send").disabled = false; down(); }
   };
 }
