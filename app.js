@@ -174,20 +174,24 @@ function renderHome(m, focusForm){
 // ===== AI相談 =====
 // 見出しやボタンは「相談」とだけ書く。ただし、AIが答えることの表示は消さない
 // （Anthropicの利用規定で、会員向けのAIは、相手がAIだと画面で知らせることが必要）
-const AI_OK_KEY = "wa_ai_ok2_" + (window.APP_CONFIG?.KEY || "");
+const AI_OK_KEY = "wa_ai_ok3_" + (window.APP_CONFIG?.KEY || "");
 async function renderChat(m){
   let agreed = false; try { agreed = !!localStorage.getItem(AI_OK_KEY); } catch {}
   const head = `<div class="ghd"><h2>相談</h2><button type="button" class="btn sub small" id="aiBack">記録に戻る</button></div>`;
   const back = () => { $("aiBack").onclick = () => renderHome(m); };
   scrollTo({ top: 0 });
   if (!agreed) {
-    app.innerHTML = head + `<div class="box"><h3>はじめにお読みください</h3><ul class="notes">
-      <li>ご質問には、AIが自動でお答えします。</li>
-      <li>書いた質問${m.aiPhoto ? "と送った写真" : ""}は、回答を作るために、外部のサービス（アメリカのAnthropic社）に送られます。名前や体重の記録は送りません。</li>
-      <li>質問と回答は記録され、サロンのスタッフが見ます。${m.aiPhoto ? "写真はサロンのシートには保存されません。" : ""}</li>
-      <li>名前や電話番号など、個人がわかることは書かないでください。${m.aiPhoto ? "写真には、人の顔や書類などが写らないようにしてください。" : ""}</li>
-      <li>回答は間違うことがあります。体調が心配なときは、医療機関に相談してください。</li></ul>
-      <button class="btn" id="aiOk">同意して相談する</button></div>`;
+    app.innerHTML = head + `<div class="box">
+      <p style="margin:0 0 14px">AIアシスタントがお答えします。体調が心配なときは、医療機関にご相談ください。</p>
+      <button class="btn" id="aiOk">同意してはじめる</button>
+      <p class="muted" style="margin:12px 0 0">お返事を作るために、海外のサービスを使います。お名前や体重の記録は送りません。</p>
+      <details class="data"><summary>データの取り扱いについて</summary><ul class="notes">
+        <li><b>送るもの</b>：書いた質問${m.aiPhoto ? "、選んだ写真" : ""}と、同じ日の前のやりとり。お名前、LINEのID、体重などの記録は送りません。</li>
+        <li><b>送り先</b>：アメリカのAnthropic（アンソロピック）社のAIサービス。お返事を作るために使い、AIの学習には使われません。原則30日以内に削除されますが、不正利用の確認や法律上の必要があるときは、それより長く保管されることがあります。</li>
+        <li><b>アメリカの制度</b>：日本の個人情報保護法のような、国全体の包括的な法律はありません。分野や州ごとの法律があります。くわしくは<a href="https://www.ppc.go.jp/enforcement/infoprovision/laws/offshore_report_america/" target="_blank" rel="noopener">個人情報保護委員会の資料</a>をご覧ください。</li>
+        <li><b>送り先の安全対策</b>：データの暗号化や、見られる人の制限などをしています。くわしくは<a href="https://www.anthropic.com/legal/data-processing-addendum" target="_blank" rel="noopener">Anthropic社の契約書（英語）</a>をご覧ください。</li>
+        <li><b>サロンでの記録</b>：質問とお返事はサロンに記録され、スタッフが見ます。${m.aiPhoto ? "写真は保存しません。" : ""}</li>
+        <li><b>お願い</b>：名前や電話番号、${m.aiPhoto ? "人の顔や書類が写った写真" : "住所"}など、個人がわかるものは送らないでください。お返事は間違うことがあります。</li></ul></details></div>`;
     back();
     $("aiOk").onclick = () => { try { localStorage.setItem(AI_OK_KEY, "1"); } catch {} chatView(m, head, back); };
     return;
@@ -206,10 +210,9 @@ async function shrink(file){
   } finally { URL.revokeObjectURL(url); }
 }
 async function chatView(m, head, back){
-  app.innerHTML = head + `<div class="chat" id="chat" role="log" aria-live="polite"><p class="msg ai">こんにちは。食事や体重のこと、サロンのことなど、気になることをお気軽にどうぞ。${m.aiPhoto ? "食事の写真を送っていただければ、バランスを見てお返事します。" : ""}</p></div>
+  app.innerHTML = head + `<div class="chat" id="chat" role="log" aria-live="polite"></div>
     ${m.aiPhoto ? `<div class="pick"><label class="btn sub small" for="photo">食事の写真を選ぶ</label><input id="photo" type="file" accept="image/*"><span class="prev" id="prev" hidden><img id="prevImg" alt="選んだ写真"><button type="button" class="linkbtn" id="unpick">取り消す</button></span></div>` : ""}
-    <form class="ask" id="ask"><textarea id="q" rows="2" maxlength="500" aria-label="質問" placeholder="例 体重が減らなくなりました"></textarea><button class="btn small" id="send">送る</button></form>
-    <p class="muted" style="margin:0">AIが自動でお答えしています。間違うこともあるので、お急ぎのときはサロンにご連絡ください。</p>`;
+    <form class="ask" id="ask"><textarea id="q" rows="2" maxlength="500" aria-label="質問" placeholder="例 体重が減らなくなりました"></textarea><button class="btn small" id="send">送る</button></form>`;
   back();
   const add = (cls, text) => { const p = document.createElement("p"); p.className = "msg " + cls; p.textContent = text; $("chat").append(p); return p; };
   const down = () => $("ask")?.scrollIntoView({ block: "end" });
@@ -226,6 +229,9 @@ async function chatView(m, head, back){
   $("send").disabled = true;
   try { const r = await call("aiHistory"); if (!chat.isConnected) return; (r.items || []).forEach(i => { add("me", String(i.q)); add("ai", String(i.a)); }); }
   catch (e) { if (!chat.isConnected) return; toast(e.message); }
+  // 前のやりとりの後ろに出し、開くたびに「AIアシスタント」の表示が見えるようにする
+  add("who", "AIアシスタント").className = "muted who";
+  add("ai", "こんにちは。食事や体重のこと、サロンのことなど、気になることをお気軽にどうぞ。" + (m.aiPhoto ? "食事の写真を送っていただければ、バランスを見てお返事します。" : ""));
   $("send").disabled = false; down();
   $("ask").onsubmit = async e => {
     e.preventDefault();

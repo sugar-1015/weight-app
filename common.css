@@ -131,3 +131,5 @@ textarea:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 .pick{display:flex;align-items:center;gap:12px}.pick label{margin:0;color:var(--ink)}.pick input{position:absolute;opacity:0;width:1px;height:1px;min-height:0;padding:0}
 .pick:has(input:focus-visible) label{outline:3px solid var(--acc);outline-offset:2px}
 .prev{display:flex;align-items:center;gap:10px}.prev[hidden]{display:none}.prev img{width:56px;height:56px;object-fit:cover;border-radius:8px}.prev button{min-height:44px;text-decoration:underline}
+.data{margin-top:4px;font-size:13px}.data summary{min-height:44px;line-height:44px;cursor:pointer;color:var(--gd);text-decoration:underline}.data .notes{font-size:13px;margin:0}.data a{color:var(--gd)}
+.who{margin:0 0 -6px 4px;font-size:12px}
