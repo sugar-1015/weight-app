@@ -14,9 +14,10 @@
  *   LIFF_ID          … 自動で登録した LIFF アプリのID
  *   LIFF_API_ID      … LIFF に登録済みのウェブアプリID（API_ID と違うときは登録し直しが必要）
  *   SESSION_SECRET / INSTALL_ID / SHEET_ID … 自動で作ります
+ *   AI_ON / AI_KEY / AI_MODEL / AI_LAST_ERROR … AI相談（任意）の設定と、最後に起きたエラー
  * チャネルシークレットは LIFF の登録に使うだけで、保存しません。
  */
-const API_VERSION = 2;
+const API_VERSION = 3;
 const WEB_URL = "https://sugar-1015.github.io/weight-app/"; // 画面を公開している場所（全サロン共通）
 
 const SHEET_MEMBERS = "会員";
@@ -51,9 +52,10 @@ function setupState() {
   return {
     salonName: p.SALON_NAME || "", hasPassword: !!p.ADMIN_PASSWORD, payNote: p.PAY_NOTE || "", payUrl: p.PAY_URL || "",
     editorUrl: "https://script.google.com/home/projects/" + ScriptApp.getScriptId() + "/edit",
+    aiOn: !!p.AI_ON, hasAiKey: !!p.AI_KEY, aiModel: p.AI_MODEL || "", faq: (s => ({ count: s.count, used: s.used }))(faqState()),
     apiUrl: apiId ? execUrl(apiId) : "", channelId: p.LINE_CHANNEL_ID || "", hasMembers: rows(SHEET_MEMBERS).length > 0,
     salonDone: !!(p.SALON_NAME && p.ADMIN_PASSWORD), apiDone: !!apiId, lineDone: !!(p.LIFF_ID && apiId && p.LIFF_API_ID === apiId),
-    memberUrl: p.LIFF_ID ? "https://liff.line.me/" + p.LIFF_ID : "", adminUrl: apiId ? WEB_URL + "admin/?a=" + apiId : "",
+    memberUrl: p.LIFF_ID ? "https://liff.line.me/" + p.LIFF_ID : "", aiUrl: p.AI_ON && p.LIFF_ID ? "https://liff.line.me/" + p.LIFF_ID + "?page=ai" : "", adminUrl: apiId ? WEB_URL + "admin/?a=" + apiId : "",
     consoleUrl: "https://developers.line.biz/console/" + (p.LINE_CHANNEL_ID ? "channel/" + p.LINE_CHANNEL_ID + "/basics" : ""),
   };
 }
@@ -289,6 +291,113 @@ function adminSession(req) {
   if (!readToken(req.token, "admin")) fail("管理者ログインが必要です", 401);
 }
 
+// ===== AI相談（会員の質問にAIが答える。任意） =====
+// 会員の名前・LINEユーザーID・体重などの記録は、AIに送りません。送るのは質問の文章と「よくある質問」シートの内容だけです。
+const SHEET_FAQ = "よくある質問", SHEET_AI = "AI相談";
+const FAQ_COLS = ["質問", "回答"], AI_COLS = ["番号", "日時", "LINEユーザーID", "名前", "質問", "回答", "状態"];
+const AI_MODELS = ["claude-haiku-5-5", "claude-opus-5-6"];
+const AI_MEMBER_LIMIT = 20, AI_SALON_LIMIT = 300; // 1日に質問できる回数（会員1人、サロン全体）
+const AI_FAQ_MAX = 30000; // AIに渡す「よくある質問」の文字数の上限
+const AI_WAITING = "回答中", AI_DONE = "回答済み", AI_OPEN = "要対応", AI_CLOSED = "対応済み", AI_ERROR = "エラー";
+const aiReady = () => !!(prop("AI_ON") && prop("AI_KEY") && AI_MODELS.indexOf(prop("AI_MODEL")) >= 0);
+// 会員が入力した文字が、シートの数式として動かないようにする
+const plain = s => (/^[=+\-@]/.test(s) ? " " + s : s);
+
+function aiSheets() {
+  [[SHEET_FAQ, FAQ_COLS], [SHEET_AI, AI_COLS]].forEach(([name, cols]) => {
+    if (book().getSheetByName(name)) return;
+    const sh = book().insertSheet(name);
+    sh.getRange(name === SHEET_FAQ ? "A:B" : "A:G").setNumberFormat("@");
+    sh.getRange(1, 1, 1, cols.length).setValues([cols]).setFontWeight("bold");
+    sh.setFrozenRows(1);
+  });
+}
+function faqState() {
+  const sh = book().getSheetByName(SHEET_FAQ), n = sh ? sh.getLastRow() : 0;
+  const all = n < 2 ? [] : sh.getRange(2, 1, n - 1, 2).getValues().map(r => r.map(v => String(v).trim())).filter(r => r[0] && r[1]);
+  let text = "", used = 0;
+  for (const r of all) {
+    const t = "質問：" + r[0] + "\n回答：" + r[1] + "\n\n";
+    if (text.length + t.length > AI_FAQ_MAX) break;
+    text += t; used++;
+  }
+  return { text, count: all.length, used };
+}
+// 新しい方から最大 max 件の相談の記録（古い順）
+function aiLogs(max) {
+  const sh = book().getSheetByName(SHEET_AI), last = sh ? sh.getLastRow() : 0;
+  if (last < 2) return [];
+  const from = Math.max(2, last - max + 1);
+  return sh.getRange(from, 1, last - from + 1, AI_COLS.length).getValues()
+    .map((r, i) => ({ row: from + i, id: String(r[0]), at: String(r[1]), user: String(r[2]), name: String(r[3]), q: String(r[4]).trim(), a: String(r[5]).trim(), status: String(r[6]) }));
+}
+function aiUpdate(id, answer, status) {
+  withLock(() => {
+    const l = aiLogs(1000).filter(x => x.id === id)[0];
+    if (l) sheet(SHEET_AI).getRange(l.row, 6, 1, 2).setValues([[plain(answer), status]]);
+  });
+}
+
+function aiSystem() {
+  const faq = faqState().text;
+  return `あなたは、サロン「${prop("SALON_NAME") || ""}」の会員向け体重記録アプリの相談係（AI）です。会員からの質問に、やさしく丁寧な日本語で答えます。
+
+答え方
+- スマートフォンで読むので、200文字くらいまでの短い文章にします。記号での装飾（**、#、表）は使いません。
+- 料金、予約、営業時間、施術、支払いなど、このサロンに関することは、下の「よくある質問」に書かれている内容だけをもとに答えます。書かれていなければ、推測せずに、サロンに確認が必要だと伝えます。
+- 食事、睡眠、水分、運動、体重の増減の一般的な質問には、広く知られている範囲で答えます。効果を約束したり、体重が減ると断言したりしません。
+- 会員の体重などの記録は、あなたには見えません。記録をもとにした助言を求められたら、そのことを伝えます。
+- サロンや体の相談と関係のない依頼は、短く断ります。
+
+体の安全
+- 病気の診断、薬やサプリの量や飲み合わせの判断はしません。医師や薬剤師に相談するよう伝えます。
+- 絶食、極端な食事制限、吐く、下剤を使うなどの方法はすすめません。
+- 妊娠中や授乳中、治療中、未成年、摂食障害が心配な場合は、減量の助言をせず、医療機関への相談をすすめます。
+- 胸の痛み、息苦しさ、意識が遠のくなど急を要する症状は、すぐに119番か医療機関へ連絡するよう最初に伝えます。
+- 自分を傷つけたい気持ちが書かれていたら、気持ちを受け止め、身近な人や医療機関、公的な相談窓口に今すぐ話すようすすめます。
+
+needs_staff は、サロンの人の確認や対応が必要なときに true にします。よくある質問に答えがないサロンへの質問、予約や変更の依頼、苦情、体調の心配、人に相談したいという希望が当てはまります。
+あなたは予約や連絡を代わりに行えません。質問はサロンの管理画面に記録されますが、サロンからの返信を約束せず、急ぎのときはサロンに直接連絡するよう伝えます。
+
+よくある質問（サロンが用意した内容）
+${faq || "（まだ登録がありません）"}`;
+}
+// AIに質問する。{ answer, staff } を返す。使えないときは、理由つきの Error を投げる
+function askAi(key, model, system, messages) {
+  const body = { model, max_tokens: 4000, system, messages, output_config: { effort: "low", format: { type: "json_schema", schema: {
+    type: "object", properties: { answer: { type: "string" }, needs_staff: { type: "boolean" } }, required: ["answer", "needs_staff"], additionalProperties: false } } } };
+  const headers = { "x-api-key": key, "anthropic-version": "2026-10-21" };
+  if (model === "claude-opus-5-6") { headers["anthropic-beta"] = "server-side-fallback-2026-07-01"; body.fallbacks = "default"; }
+  const res = lineFetch("https://api.anthropic.com/v1/messages", { method: "post", contentType: "application/json", headers, payload: JSON.stringify(body) });
+  if (res.code !== 200) {
+    const type = (res.body.error && res.body.error.type) || "", msg = (res.body.error && res.body.error.message) || "";
+    throw new Error(res.code === 401 ? "APIキーが違うか、無効になっています"
+      : res.code === 402 || /credit|billing/i.test(type + msg) ? "Claude Consoleの残高が足りません"
+      : res.code === 403 || res.code === 404 ? "このAPIキーでは、選んだAIを使えません"
+      : res.code === 429 ? "AIの利用が上限に達しています"
+      : res.code >= 500 ? "AIのサービスが混み合っています" : "AIに接続できませんでした（番号 " + res.code + "）");
+  }
+  if (res.body.stop_reason === "refusal") return { answer: "申し訳ありません。このご質問には、AIではお答えできません。サロンに直接お問い合わせください。", staff: true };
+  if (res.body.stop_reason !== "end_turn") throw new Error("AIの回答が途中で止まりました");
+  let j = null;
+  try { j = JSON.parse(res.body.content.filter(b => b.type === "text").map(b => b.text).join("")); } catch (_) {}
+  if (!j || typeof j.answer !== "string" || !j.answer.trim() || typeof j.needs_staff !== "boolean") throw new Error("AIの回答を読み取れませんでした");
+  return { answer: j.answer.trim().slice(0, 2000), staff: j.needs_staff };
+}
+// 設定画面の「5 AI相談」
+function saveAi(f) {
+  const props = PropertiesService.getScriptProperties();
+  if (!f.on) { props.deleteProperty("AI_ON"); return setupState(); }
+  const key = String(f.key || "").trim() || prop("AI_KEY") || "", model = String(f.model || "");
+  if (AI_MODELS.indexOf(model) < 0) throw new Error("AIの種類を選んでください");
+  if (!/^sk-ant-[\w-]{20,}$/.test(key)) throw new Error("APIキーは sk-ant- から始まる文字です。コピーし直してください");
+  aiSheets();
+  askAi(key, model, "接続の確認です。answer に「OK」、needs_staff に false を入れてください。", [{ role: "user", content: "確認" }]);
+  props.setProperties({ AI_KEY: key, AI_MODEL: model, AI_ON: "1" });
+  props.deleteProperty("AI_LAST_ERROR");
+  return setupState();
+}
+
 // ===== 操作一覧 =====
 const ACTIONS = {
   // 公開情報（サロン名など）
@@ -309,7 +418,7 @@ const ACTIONS = {
     const base = { salonName: prop("SALON_NAME") || "", today: today() };
     if (!f) return Object.assign(base, { registered: false, profile: { name: s.name, picture: s.picture } });
     if (f.m.status !== "active") return Object.assign(base, { registered: true, stopped: true, payUrl: prop("PAY_URL") || "", payNote: prop("PAY_NOTE") || "", member: { name: f.m.name } });
-    return Object.assign(base, { registered: true, stopped: false, member: f.m, records: recordsOf(s.sub) });
+    return Object.assign(base, { registered: true, stopped: false, member: f.m, records: recordsOf(s.sub), ai: aiReady() });
   },
 
   register(req) {
@@ -353,6 +462,58 @@ const ACTIONS = {
     });
   },
 
+  // 会員：AI相談
+  aiHistory(req) {
+    const f = activeMember(req);
+    return { items: aiLogs(500).filter(l => l.user === f.m.id && l.a).slice(-20).map(l => ({ q: l.q, a: l.a, at: l.at })) };
+  },
+
+  aiAsk(req) {
+    const f = activeMember(req), q = String(req.question || "").trim(), id = Utilities.getUuid(), d = today();
+    if (!aiReady()) fail("AI相談は、いま使えません", 503);
+    if (!q) fail("質問を入力してください");
+    if (q.length > 500) fail("質問は500文字までで入力してください");
+    // 先に「回答中」の行を作り、同時に何度も送られても回数を数えられるようにする
+    const past = withLock(() => {
+      aiSheets();
+      const day = aiLogs(AI_SALON_LIMIT).filter(l => l.at.slice(0, 10) === d), mine = day.filter(l => l.user === f.m.id);
+      const recent = Utilities.formatDate(new Date(Date.now() - 90000), "Asia/Tokyo", "yyyy-MM-dd HH:mm:ss");
+      if (mine.some(l => l.status === AI_WAITING && l.at > recent)) fail("前の質問に回答しています。少し待ってから送ってください", 429);
+      if (mine.length >= AI_MEMBER_LIMIT) fail("今日の質問は" + AI_MEMBER_LIMIT + "回までです。また明日お使いください", 429);
+      if (day.length >= AI_SALON_LIMIT) fail("今日のAI相談は受付を終了しました。お急ぎのときはサロンにご連絡ください", 429);
+      sheet(SHEET_AI).appendRow([id, now(), f.m.id, plain(f.m.name), plain(q), "", AI_WAITING]);
+      return mine.filter(l => l.a).slice(-6);
+    });
+    const messages = [];
+    past.forEach(l => messages.push({ role: "user", content: l.q }, { role: "assistant", content: l.a }));
+    messages.push({ role: "user", content: q });
+    let r;
+    try { r = askAi(prop("AI_KEY"), prop("AI_MODEL"), aiSystem(), messages); }
+    catch (e) {
+      console.error(e);
+      PropertiesService.getScriptProperties().setProperty("AI_LAST_ERROR", now() + " " + String(e.message).slice(0, 200));
+      aiUpdate(id, "", AI_ERROR);
+      fail("いまAIが回答できません。時間をおいてもう一度お試しいただくか、サロンにご連絡ください", 503);
+    }
+    aiUpdate(id, r.answer, r.staff ? AI_OPEN : AI_DONE);
+    return { answer: r.answer, staff: r.staff };
+  },
+
+  // 管理者：AI相談の記録
+  adminAi(req) {
+    adminSession(req);
+    return { today: today(), on: aiReady(), lastError: prop("AI_LAST_ERROR") || "", items: aiLogs(500).reverse().map(l => ({ id: l.id, at: l.at, user: l.user, name: l.name.trim(), q: l.q, a: l.a, status: l.status })) };
+  },
+  adminAiClose(req) {
+    adminSession(req);
+    return withLock(() => {
+      const l = aiLogs(1000).filter(x => x.id === String(req.id || ""))[0];
+      if (!l) fail("相談が見つかりません", 404);
+      sheet(SHEET_AI).getRange(l.row, 7).setValue(AI_CLOSED);
+      return { ok: true };
+    });
+  },
+
   // 管理者：パスワード確認（10回失敗で15分ロック）
   adminLogin(req) {
     const cache = CacheService.getScriptCache(), fails = Number(cache.get("admin_fail") || 0);
@@ -377,7 +538,7 @@ const ACTIONS = {
       if (r[2] !== "" && (!latest[id] || d > latest[id].date)) latest[id] = { date: d, w: Number(r[2]) };
     });
     const members = rows(SHEET_MEMBERS).map(memberFrom).map(m => Object.assign(m, { lastInput: last[m.id] || null, latest: latest[m.id] || null }));
-    return { today: today(), salonName: prop("SALON_NAME") || "", members };
+    return { today: today(), salonName: prop("SALON_NAME") || "", members, ai: aiReady() || aiLogs(1).length > 0, aiOpen: aiLogs(500).filter(l => l.status === AI_OPEN).length };
   },
 
   adminMember(req) {
@@ -440,7 +601,8 @@ ol{padding-left:1.5em;margin:10px 0}li{margin:5px 0}.tabs li{margin:0}
 </style></head><body>
 <ol class="tabs" id="tabs">
 <li><button type="button" data-s="1">1 サロン情報</button></li><li><button type="button" data-s="2">2 アプリを公開</button></li>
-<li><button type="button" data-s="3">3 LINEとつなぐ</button></li><li><button type="button" data-s="4">4 仕上げ</button></li></ol>
+<li><button type="button" data-s="3">3 LINEとつなぐ</button></li><li><button type="button" data-s="4">4 仕上げ</button></li>
+<li><button type="button" data-s="5">AI相談（任意）</button></li></ol>
 <p id="loading">読み込み中…</p>
 
 <form id="s1" hidden>
@@ -494,6 +656,26 @@ ol{padding-left:1.5em;margin:10px 0}li{margin:5px 0}.tabs li{margin:0}
 <p><a class="open" id="adminOpen">管理画面を開く</a></p>
 <p class="muted">確認のしかた：会員用のURLを自分のLINEのトークに送って開き、体重を登録します。管理画面の一覧に自分の名前が出れば完了です。</p>
 </div>
+<form id="s5" hidden>
+<h2>AI相談 <small class="muted">任意</small></h2>
+<p>会員の質問に、AIがアプリの中ですぐ答えます。利用した分の料金が、下のAPIキーの持ち主にかかります。</p>
+<label><input type="checkbox" id="aiOn" style="width:auto"> AI相談を使う</label>
+<div id="aiBox">
+<ol>
+<li><a href="https://platform.claude.com/">Claude Console</a>に登録し、「Billing」で残高を入れる。使いすぎを防ぐため、月の上限額も決める</li>
+<li>「API keys」で新しいキーを作り、コピーしてここに貼り付ける</li>
+</ol>
+<label for="aiKey">APIキー <small id="aiKeyHint"></small></label><input id="aiKey" type="password" autocomplete="off" placeholder="sk-ant-…">
+<label for="aiModel">AIの種類</label>
+<select id="aiModel" style="width:100%;font:inherit;padding:9px 11px;border:1px solid #c5d2c9;border-radius:8px;background:#fff"><option value="">選んでください</option><option value="claude-haiku-5-5">費用をおさえる（Claude Haiku 5.5）</option><option value="claude-opus-5-6">回答の質を優先する（Claude Opus 5.6、料金は約40倍）</option></select>
+<p>サロンについての答えは、このスプレッドシートの「<b>よくある質問</b>」シートに書きます（保存すると自動でできます）。左の列に質問、右の列に回答を入れると、すぐAIに反映されます。</p>
+<p class="muted" id="faqInfo"></p>
+<p class="muted">AIに送るのは、会員が書いた質問と「よくある質問」だけです。名前や体重の記録は送りません。</p>
+</div>
+<button class="main" type="submit">保存する</button>
+<p id="aiSaved" role="status" style="font-weight:700;color:#04803e"></p>
+<div id="aiLinkBox" hidden><label for="aiu">AI相談のURL <small>リッチメニューのボタンの「リンク」に入れると、AI相談がすぐ開きます</small></label><div class="copy"><input id="aiu" readonly><button type="button" data-copy="aiu">コピー</button></div></div>
+</form>
 <p class="err" id="err" role="alert"></p>
 
 <script>
@@ -506,11 +688,11 @@ function run(fn, args, done, btn) {
   var r = google.script.run.withSuccessHandler(function (x) { back(); done(x); }).withFailureHandler(function (e) { back(); $("err").textContent = String(e.message || e).replace(/^(Error|Exception): /, ""); });
   r[fn].apply(r, args);
 }
-function canOpen(n) { return n === 1 || (n === 2 && S.salonDone) || (n === 3 && S.salonDone && S.apiDone) || (n === 4 && S.salonDone && S.lineDone); }
+function canOpen(n) { return n === 1 || (n === 2 && S.salonDone) || (n === 3 && S.salonDone && S.apiDone) || (n === 4 && S.salonDone && S.lineDone) || (n === 5 && S.salonDone); }
 function show(n) {
   step = n; $("err").textContent = "";
-  [1, 2, 3, 4].forEach(function (i) { $("s" + i).hidden = i !== n; });
-  var done = { 1: S.salonDone, 2: S.apiDone, 3: S.lineDone };
+  [1, 2, 3, 4, 5].forEach(function (i) { $("s" + i).hidden = i !== n; });
+  var done = { 1: S.salonDone, 2: S.apiDone, 3: S.lineDone, 5: S.aiOn };
   document.querySelectorAll("#tabs button").forEach(function (b) {
     var i = Number(b.dataset.s); b.disabled = !canOpen(i); b.className = done[i] ? "ok" : "";
     if (i === n) b.setAttribute("aria-current", "step"); else b.removeAttribute("aria-current");
@@ -523,6 +705,10 @@ function fill(s) {
   $("editor").href = s.editorUrl; $("api").value = s.apiUrl;
   $("console").href = $("channel").href = s.consoleUrl; $("cid").value = s.channelId; $("sec").value = "";
   $("mu").value = s.memberUrl; $("au").value = s.adminUrl; $("adminOpen").href = s.adminUrl;
+  $("aiu").value = s.aiUrl; $("aiLinkBox").hidden = !s.aiUrl;
+  $("aiOn").checked = s.aiOn; $("aiBox").hidden = !s.aiOn; $("aiKey").value = ""; $("aiModel").value = s.aiModel; $("aiSaved").textContent = "";
+  $("aiKeyHint").textContent = s.hasAiKey ? "設定済み。変えるときだけ入力" : "";
+  $("faqInfo").textContent = "いまの登録：" + s.faq.count + "件" + (s.faq.used < s.faq.count ? "（文字数が多すぎるため、上から" + s.faq.used + "件だけAIに伝わります。文章を短くしてください）" : "");
 }
 document.querySelectorAll("#tabs button").forEach(function (b) { b.onclick = function () { show(Number(b.dataset.s)); }; });
 $("pw").oninput = function () {
@@ -545,6 +731,11 @@ $("s3").onsubmit = function (e) {
     okChannel = c; $("err").textContent = "チャネルを変えると、会員用のURLが新しくなります。新しいチャネルは、必ず前と同じプロバイダーの中に作ってください。違うと、会員が別の人として扱われ、これまでの記録が出なくなります。確認できたら、もう一度ボタンを押してください。"; return;
   }
   run("connectLine", [$("cid").value, $("sec").value], function (s) { fill(s); show(4); }, $("s3").querySelector(".main"));
+};
+$("aiOn").onchange = function () { $("aiBox").hidden = !$("aiOn").checked; };
+$("s5").onsubmit = function (e) {
+  e.preventDefault();
+  run("saveAi", [{ on: $("aiOn").checked, key: $("aiKey").value, model: $("aiModel").value }], function (s) { fill(s); show(5); $("aiSaved").textContent = s.aiOn ? "保存しました。会員の画面に「AIに相談する」が出ます。" : "AI相談を止めました。"; }, $("s5").querySelector(".main"));
 };
 document.querySelectorAll("[data-copy]").forEach(function (b) { b.onclick = function () { $(b.dataset.copy).select(); document.execCommand("copy"); b.textContent = "コピーしました"; setTimeout(function () { b.textContent = "コピー"; }, 1500); }; });
 run("setupState", [], function (s) { $("loading").hidden = true; fill(s); show(!s.salonDone ? 1 : !s.apiDone ? 2 : !s.lineDone ? 3 : 4); });

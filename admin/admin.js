@@ -18,7 +18,7 @@ async function csv(id){
   catch (e) { toast(e.message); }
 }
 function showLogin(){
-  if (!showLogin.named) { showLogin.named = true; api("config").then(r => setTitle(r.salonName)).catch(() => {}); } $("user").value = window.APP_CONFIG.KEY; show("firstTime", !!window.APP_CONFIG.SHARED && !known()); show("loginView", true); show("aList", false); show("aDetail", false); show("logout", false); $("pw").focus(); }
+  if (!showLogin.named) { showLogin.named = true; api("config").then(r => setTitle(r.salonName)).catch(() => {}); } $("user").value = window.APP_CONFIG.KEY; show("firstTime", !!window.APP_CONFIG.SHARED && !known()); show("loginView", true); show("aList", false); show("aDetail", false); show("aAi", false); show("logout", false); $("pw").focus(); }
 
 $("loginView").onsubmit = async e => {
   e.preventDefault(); $("lerr").textContent = "";
@@ -37,9 +37,10 @@ async function setStatus(m, status){
 
 async function loadList(){
   const r = await call("adminMembers"); setToday(r.today); setTitle(r.salonName); members = r.members.map(toMember); renderList();
+  show("aiLink", r.ai === true); $("aiLink").textContent = "AI相談の記録" + (Number(r.aiOpen) > 0 ? `（要対応 ${Number(r.aiOpen)}件）` : "");
 }
 function renderList(){
-  show("loginView", false); show("aDetail", false); show("aList", true); show("logout", true);
+  show("loginView", false); show("aDetail", false); show("aAi", false); show("aList", true); show("logout", true);
   const on = members.filter(m => m.status === "active");
   const stale = on.filter(m => !m.lastInput || daysBetween(m.lastInput, TODAY) >= 3).length;
   $("kpis").innerHTML = [["会員数", members.length, ""], ["利用中", on.length, ""], ["利用停止", members.length - on.length, "up"], ["3日以上未入力（利用中）", stale, "up"]]
@@ -71,7 +72,7 @@ async function loadDetail(id){
   renderDetail({ ...toMember(r.member), records: toMap(r.records) });
 }
 function renderDetail(m){
-  show("loginView", false); show("aList", false); show("aDetail", true); show("logout", true);
+  show("loginView", false); show("aList", false); show("aAi", false); show("aDetail", true); show("logout", true);
   const l = latest(m), d = l ? l.w - m.start : null, rd = reachDate(m), on = m.status === "active";
   const fats = series(m, "fat"), pms = series(m, "pm"), last = allDays(m).at(-1);
   $("aDetail").innerHTML = `
@@ -102,9 +103,32 @@ function renderDetail(m){
   drawChart(m, $("aFig"), aRange);
 }
 
+let aiOnly = false;
+async function loadAi(){
+  const r = await call("adminAi"); setToday(r.today);
+  const items = (r.items || []).map(i => Object.fromEntries(["id", "at", "user", "name", "q", "a", "status"].map(k => [k, String(i[k] ?? "")])));
+  const draw = () => {
+    const list = items.filter(i => !aiOnly || i.status === "要対応");
+    $("aAi").innerHTML = `<a class="btn sub small" href="#">← 会員一覧に戻る</a>
+      <div class="dhead" style="margin-top:16px"><h2>AI相談の記録</h2><span class="muted">新しい順に500件まで</span></div>
+      ${r.lastError ? `<p class="up">最後に起きたエラー：${esc(String(r.lastError))}</p>` : ""}
+      <div class="tools"><div class="seg" style="min-width:220px"><button type="button" data-o="0" aria-pressed="${!aiOnly}">すべて</button><button type="button" data-o="1" aria-pressed="${aiOnly}">要対応</button></div></div>
+      <div class="panel">${list.map(i => `<div class="qa"><div class="ghd"><span><a class="linkbtn name" href="#m=${encodeURIComponent(i.user)}">${esc(i.name)}</a> <span class="muted">${esc(i.at.slice(0, 16))}</span></span>
+        <span><span class="badge ${i.status === "要対応" ? "warn" : i.status === "エラー" ? "off" : "on"}">${esc(i.status)}</span>${i.status === "要対応" ? ` <button class="btn sub small" data-close="${esc(i.id)}">対応済みにする</button>` : ""}</span></div>
+        <p><b>質問</b>　${esc(i.q)}</p>${i.a ? `<p><b>AIの回答</b>　${esc(i.a)}</p>` : ""}</div>`).join("") || `<div class="empty">${aiOnly ? "要対応の相談はありません" : "まだ相談はありません"}</div>`}</div>`;
+    $("aAi").querySelectorAll("[data-o]").forEach(b => b.onclick = () => { aiOnly = b.dataset.o === "1"; draw(); });
+    $("aAi").querySelectorAll("[data-close]").forEach(b => b.onclick = async () => {
+      b.disabled = true;
+      try { await call("adminAiClose", { id: b.dataset.close }); items.find(i => i.id === b.dataset.close).status = "対応済み"; toast("対応済みにしました"); draw(); }
+      catch (e) { toast(e.message); b.disabled = false; }
+    });
+  };
+  show("loginView", false); show("aList", false); show("aDetail", false); show("aAi", true); show("logout", true); draw();
+}
+
 function route(){
   const id = location.hash.startsWith("#m=") ? decodeURIComponent(location.hash.slice(3)) : null;
-  (id ? loadDetail(id) : loadList()).catch(e => toast(e.message));
+  (id ? loadDetail(id) : location.hash === "#ai" ? loadAi() : loadList()).catch(e => toast(e.message));
   window.scrollTo({ top: 0 });
 }
 addEventListener("hashchange", route);

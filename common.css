@@ -115,3 +115,15 @@ body.member{background:var(--card)}
 .loading{margin:auto;text-align:center;color:var(--muted)}
 .login-card{max-width:380px;margin:12vh auto;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:28px}
 @media print{.tabs,#logout,.btn,.seg,.tools{display:none!important}body{background:#fff}.rtwrap{max-height:none!important;overflow:visible}.det{grid-template-columns:1fr}.card,.dstats div{break-inside:avoid}}
+/* AI相談 */
+.notes{margin:0 0 14px;padding-left:1.3em;font-size:15px}.notes li{margin:6px 0}
+.chat{display:flex;flex-direction:column;gap:10px;flex:1}
+.msg{margin:0;max-width:86%;padding:10px 14px;border-radius:16px;white-space:pre-line;overflow-wrap:anywhere}
+.msg.ai{align-self:flex-start;background:var(--soft);border-bottom-left-radius:4px}
+.msg.me{align-self:flex-end;background:color-mix(in srgb,var(--g) 20%,var(--card));border-bottom-right-radius:4px}
+.msg.wait{color:var(--muted)}.msg.err{align-self:stretch;max-width:none;color:var(--red);border:1px solid var(--red)}
+.ask{display:flex;gap:8px;align-items:end}.ask .btn{flex:none;min-height:48px}.btn:disabled{opacity:.5;cursor:default}
+textarea{width:100%;font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);resize:vertical}
+textarea:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.qa{padding:16px 18px;border-bottom:1px solid var(--line)}.qa:last-child{border-bottom:0}
+.qa p{margin:8px 0 0;white-space:pre-line;overflow-wrap:anywhere;max-width:70ch}

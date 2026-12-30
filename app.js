@@ -3,6 +3,8 @@
 const app = $("app");
 const TOKEN_KEY = "wa_token_" + (window.APP_CONFIG?.KEY || "");
 let token = null, cfg = null;
+// リッチメニューの「AI相談」ボタンから開いたとき（会員用URLの後ろに ?page=ai）
+let openAi = (q => q.get("page") === "ai" || new URLSearchParams((q.get("liff.state") || "").split("?")[1] || "").get("page") === "ai")(new URLSearchParams(location.search));
 
 const fail = msg => { app.innerHTML = `<div class="loading"><p class="up">${esc(msg)}</p><button class="btn sub small" id="retry">もう一度読み込む</button></div>`; $("retry").onclick = () => location.reload(); };
 
@@ -50,7 +52,8 @@ async function load(){
   if (me.salonName) { window.APP_CONFIG.SALON_NAME = me.salonName; document.title = me.salonName + " 体重記録"; }
   if (!me.registered) return renderRegister(me.profile);
   if (me.stopped) return renderStopped(me);
-  const m = { ...toMember(me.member), records: toMap(me.records) };
+  const m = { ...toMember(me.member), records: toMap(me.records), ai: me.ai === true };
+  if (openAi) { openAi = false; if (m.ai) return renderChat(m); toast("AI相談は、いま使えません"); }
   renderHome(m);
 }
 
@@ -101,6 +104,7 @@ function renderHome(m, focusForm){
   app.innerHTML = `
     <div><p style="font-size:13px;margin:0" class="muted">${esc(window.APP_CONFIG.SALON_NAME || "")}　${esc(m.name)}さん</p>
       <p style="margin:0;font-weight:800;font-size:18px">目標 ${kg(m.goal)}kg・月${m.pace}%ペース</p></div>
+    ${m.ai ? `<button type="button" class="btn sub" id="aiOpen">AIに相談する</button>` : ""}
     <div class="box stats">
       <div><small>開始体重</small><b>${kg(m.start)}</b><small>${md(m.startDate)}</small></div>
       <div><small>最新の朝体重</small><b class="big">${kg(last?.w)}</b><small>${last ? md(last.date) : ""}</small></div>
@@ -139,6 +143,7 @@ function renderHome(m, focusForm){
       <button class="btn sub" id="gSave" type="button" style="margin-top:12px">目標を保存</button>
     </div>`;
 
+  $("aiOpen") && ($("aiOpen").onclick = () => renderChat(m));
   const showSleep = () => { const l = sleepLen({ sleep: $("f-sleep").value, wake: $("f-wake").value }); $("sl").textContent = l != null ? `睡眠時間 ${sleepTxt(l)}` : ""; };
   $("f-sleep").oninput = $("f-wake").oninput = showSleep; showSleep();
   $("f-date").onchange = e => { const v = e.target.value; if (!v || v > TODAY) { toast("今日より先の日付は選べません"); e.target.value = ed; return; } editDate = v; renderHome(m, true); };
@@ -164,6 +169,49 @@ function renderHome(m, focusForm){
   };
   drawChart(m, $("mFig"), range);
   if (focusForm) $("form").scrollIntoView({ block: "start" });
+}
+
+// ===== AI相談 =====
+const AI_OK_KEY = "wa_ai_ok_" + (window.APP_CONFIG?.KEY || "");
+async function renderChat(m){
+  let agreed = false; try { agreed = !!localStorage.getItem(AI_OK_KEY); } catch {}
+  const head = `<div class="ghd"><h2>AIに相談</h2><button type="button" class="btn sub small" id="aiBack">記録に戻る</button></div>`;
+  const back = () => { $("aiBack").onclick = () => renderHome(m); };
+  scrollTo({ top: 0 });
+  if (!agreed) {
+    app.innerHTML = head + `<div class="box"><h3>はじめにお読みください</h3><ul class="notes">
+      <li>書いた質問は、回答を作るために、AIのサービス（アメリカのAnthropic社）に送られます。名前や体重の記録は送りません。</li>
+      <li>質問と回答は記録され、サロンのスタッフが見ます。</li>
+      <li>名前や電話番号など、個人がわかることは書かないでください。</li>
+      <li>AIの答えは間違うことがあります。体調が心配なときは、医療機関に相談してください。</li></ul>
+      <button class="btn" id="aiOk">同意して相談する</button></div>`;
+    back();
+    $("aiOk").onclick = () => { try { localStorage.setItem(AI_OK_KEY, "1"); } catch {} chatView(m, head, back); };
+    return;
+  }
+  chatView(m, head, back);
+}
+async function chatView(m, head, back){
+  app.innerHTML = head + `<div class="chat" id="chat" role="log" aria-live="polite"><p class="msg ai">こんにちは。食事や体重のこと、サロンのことを聞いてください。</p></div>
+    <form class="ask" id="ask"><textarea id="q" rows="2" maxlength="500" aria-label="質問" placeholder="例 体重が減らなくなりました"></textarea><button class="btn small" id="send">送る</button></form>
+    <p class="muted" style="margin:0">AIの答えは間違うことがあります。お急ぎのときはサロンにご連絡ください。</p>`;
+  back();
+  const add = (cls, text) => { const p = document.createElement("p"); p.className = "msg " + cls; p.textContent = text; $("chat").append(p); return p; };
+  const down = () => $("ask")?.scrollIntoView({ block: "end" });
+  const chat = $("chat");
+  $("send").disabled = true;
+  try { const r = await call("aiHistory"); if (!chat.isConnected) return; (r.items || []).forEach(i => { add("me", String(i.q)); add("ai", String(i.a)); }); }
+  catch (e) { if (!chat.isConnected) return; toast(e.message); }
+  $("send").disabled = false; down();
+  $("ask").onsubmit = async e => {
+    e.preventDefault();
+    const q = $("q").value.trim(); if (!q || $("send").disabled) return;
+    $("send").disabled = true; $("q").value = "";
+    const mine = add("me", q), wait = add("ai wait", "回答を考えています…"); down();
+    try { const r = await call("aiAsk", { question: q }); wait.className = "msg ai"; wait.textContent = String(r.answer); }
+    catch (err) { mine.remove(); wait.className = "msg err"; wait.textContent = err.message; if (chat.isConnected && !$("q").value) $("q").value = q; }
+    if (chat.isConnected) { $("send").disabled = false; down(); }
+  };
 }
 
 login().then(load).catch(e => fail(e.message));

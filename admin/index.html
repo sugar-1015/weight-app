@@ -7,7 +7,7 @@
 <title>体重記録 管理画面</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@400;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="../common.css">
+<link rel="stylesheet" href="../common.css?v=4">
 </head>
 <body>
 <div class="band">
@@ -33,16 +33,18 @@
         <option value="name">名前順</option>
         <option value="start">開始日が新しい順</option>
       </select>
-      <button class="btn sub small" id="csvAll" style="margin-left:auto">全員の記録をCSVで書き出す</button>
+      <a class="btn sub small hide" id="aiLink" href="#ai" style="margin-left:auto">AI相談の記録</a>
+      <button class="btn sub small" id="csvAll">全員の記録をCSVで書き出す</button>
     </div>
     <div class="panel" id="tableWrap"></div>
     <p class="muted" style="margin-top:10px">名前を押すと、その方のグラフと記録が見られます。</p>
   </section>
   <section id="aDetail" class="hide"></section>
+  <section id="aAi" class="hide"></section>
 </div>
 <div class="toast" id="toast" role="status"></div>
-<script src="../salons.js?v=3"></script>
-<script src="../common.js?v=3"></script>
-<script src="admin.js?v=3"></script>
+<script src="../salons.js?v=4"></script>
+<script src="../common.js?v=4"></script>
+<script src="admin.js?v=4"></script>
 </body>
 </html>
